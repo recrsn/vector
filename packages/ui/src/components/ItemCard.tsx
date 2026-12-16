@@ -89,6 +89,9 @@ export function ItemCard({ item, onAct, compact = false }: ItemCardProps) {
   // selected answer, so the text comes from our own state.
   const submitChoices = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    // The controls stay enabled while sending: disabling them makes the
+    // questionnaire count the item as unanswered and flash its error.
+    if (busy) return;
     const ids = new Set(item.options.map((o) => o.id));
     const chosen = new FormData(e.currentTarget)
       .getAll(ANSWER)
@@ -140,7 +143,7 @@ export function ItemCard({ item, onAct, compact = false }: ItemCardProps) {
               </QuestionnaireDescription>
               <QuestionnaireChoices>
                 {item.options.map((opt, i) => (
-                  <QuestionnaireChoice key={opt.id} value={opt.id} data-action-index={i} disabled={busy}>
+                  <QuestionnaireChoice key={opt.id} value={opt.id} data-action-index={i}>
                     <span
                       className={`flex flex-wrap items-center gap-2 font-medium ${
                         opt.style === "danger" ? "text-destructive" : ""
@@ -158,7 +161,6 @@ export function ItemCard({ item, onAct, compact = false }: ItemCardProps) {
                   aria-label="Your own answer"
                   onChange={(e) => setTyped(e.target.value)}
                   placeholder="Something else? Type it. It overrides any choice."
-                  disabled={busy}
                 />
               </QuestionnaireChoices>
               <QuestionnaireError />
