@@ -71,6 +71,10 @@ export function Layout() {
 
   const queue = useMemo(() => items.filter(needsYou).sort(byUrgency), [items]);
   const held = useMemo(() => items.filter(onHold).sort(byUrgency), [items]);
+  const acknowledged = useMemo(
+    () => items.filter((i) => i.kind === "alert" && i.status === "acknowledged").sort(byUrgency),
+    [items],
+  );
   const updates = useMemo(
     () =>
       items
@@ -236,11 +240,11 @@ export function Layout() {
         });
       }
     }
-    for (const item of [...queue, ...held, ...updates]) {
+    for (const item of [...queue, ...held, ...acknowledged, ...updates]) {
       list.push({ id: `item-${item.id}`, label: item.title, group: "Items", run: () => openItem(item) });
     }
     return list;
-  }, [navigate, theme, setTheme, notifyOn, queue, held, updates, openItem]);
+  }, [navigate, theme, setTheme, notifyOn, queue, held, acknowledged, updates, openItem]);
 
   const tabs = [
     { to: "/", label: "Inbox", count: queue.length, match: (p: string) => p === "/" || p.startsWith("/items") },
@@ -278,7 +282,7 @@ export function Layout() {
                     active={active}
                     className={cn(
                       navigationMenuTriggerStyle(),
-                      "h-8 flex-row gap-1.5 bg-transparent px-2 text-muted-foreground sm:px-3 data-active:bg-accent data-active:text-foreground",
+                      "group/tab h-8 flex-row gap-1.5 bg-transparent px-2 text-muted-foreground sm:px-3 data-active:bg-accent data-active:text-foreground",
                     )}
                     render={
                       <NavLink to={tab.to} aria-current={active ? "page" : undefined} />
@@ -286,7 +290,10 @@ export function Layout() {
                   >
                     {tab.label}
                     {tab.count ? (
-                      <Badge variant="secondary" className="h-5 min-w-5 rounded-full px-1.5 tabular-nums">
+                      <Badge
+                        variant="secondary"
+                        className="h-5 min-w-5 rounded-full px-1.5 tabular-nums group-data-active/tab:bg-background"
+                      >
                         {tab.count}
                       </Badge>
                     ) : null}

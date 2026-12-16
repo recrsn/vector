@@ -11,12 +11,12 @@ export function needsYou(item: VectorItem): boolean {
   );
 }
 
-/** Items the person has seen and set aside. */
+/**
+ * Decisions the person put on hold. Acknowledged alerts are not on hold:
+ * someone is working on them, and the Alerts page lists them.
+ */
 export function onHold(item: VectorItem): boolean {
-  return (
-    (item.kind === "decision" && item.status === "held") ||
-    (item.kind === "alert" && item.status === "acknowledged")
-  );
+  return item.kind === "decision" && item.status === "held";
 }
 
 /** Most severe first; within a severity, the item that waited longest first. */

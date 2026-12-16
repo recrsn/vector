@@ -27,7 +27,7 @@ interface InboxProps {
 }
 
 function hint(item: VectorItem): string | null {
-  if (item.kind === "alert") return item.status === "firing" ? "Alert" : "Acknowledged";
+  if (item.kind === "alert") return "Alert";
   if (item.options.length > 0) {
     return item.multiSelect ? `${item.options.length} options, pick any` : `${item.options.length} options`;
   }
