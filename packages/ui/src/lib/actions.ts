@@ -54,38 +54,40 @@ export function answerAction(item: VectorItem, optionIds: string[], answer?: str
   };
 }
 
-/** Fixed decision actions: Approve and Deny when there are no options, and Hold. */
+/** Approve and Deny: the choices of a decision without options. */
+export const VERDICTS: ItemAction[] = [
+  {
+    id: "approve",
+    label: "Approve",
+    doneLabel: "Approved",
+    tone: "primary",
+    intent: { type: "resolve", action: "approved" },
+  },
+  {
+    id: "deny",
+    label: "Deny",
+    doneLabel: "Denied",
+    tone: "danger",
+    intent: { type: "resolve", action: "denied" },
+  },
+];
+
+/**
+ * Decision actions outside the answer form: Hold, while pending. The
+ * answer itself (an option, Approve or Deny, or typed text) goes through
+ * the questionnaire.
+ */
 export function decisionActions(item: VectorItem): ItemAction[] {
-  if (!decisionOpen(item)) return [];
-  const actions: ItemAction[] = [];
-  if (item.options.length === 0) {
-    actions.push(
-      {
-        id: "approve",
-        label: "Approve",
-        doneLabel: "Approved",
-        tone: "primary",
-        intent: { type: "resolve", action: "approved" },
-      },
-      {
-        id: "deny",
-        label: "Deny",
-        doneLabel: "Denied",
-        tone: "danger",
-        intent: { type: "resolve", action: "denied" },
-      },
-    );
-  }
-  if (item.status === "pending") {
-    actions.push({
+  if (!decisionOpen(item) || item.status !== "pending") return [];
+  return [
+    {
       id: "hold",
       label: "Hold for later",
       doneLabel: "Put on hold",
       tone: "quiet",
       intent: { type: "resolve", action: "held" },
-    });
-  }
-  return actions;
+    },
+  ];
 }
 
 /** The status actions a person can take on an alert or update. */

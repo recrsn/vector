@@ -8,6 +8,7 @@ import {
   decisionOpen,
   describeAnswer,
   type ItemAction,
+  VERDICTS,
 } from "../lib/actions.ts";
 import { timeAgo } from "../lib/format.ts";
 import { describeOrigin, outcomeLabel } from "../lib/items.ts";
@@ -53,8 +54,6 @@ interface ItemCardProps {
 export function ItemCard({ item, onAct, compact = false }: ItemCardProps) {
   const [noteOpen, setNoteOpen] = useState(false);
   const [note, setNote] = useState("");
-  const [otherOpen, setOtherOpen] = useState(false);
-  const [other, setOther] = useState("");
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -84,28 +83,43 @@ export function ItemCard({ item, onAct, compact = false }: ItemCardProps) {
     void run(answerAction(item, optionIds, answer?.trim() || undefined));
 
   const hasOptions = isDecision && item.options.length > 0;
-  // Vector sends the checked options and the typed answer together. The
-  // questionnaire posts the typed answer only while it counts it as the
-  // selected answer, so the text comes from our own state.
-  const submitChoices = (e: FormEvent<HTMLFormElement>) => {
+  // Every decision answers through the questionnaire. Without options, the
+  // choices are Approve and Deny.
+  const choices = hasOptions
+    ? item.options
+    : VERDICTS.map((v) => ({ id: v.id, label: v.label, style: v.tone, description: undefined }));
+  const submitAnswer = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     // The controls stay enabled while sending: disabling them makes the
     // questionnaire count the item as unanswered and flash its error.
     if (busy) return;
+    const answer = typed.trim();
+    if (!hasOptions) {
+      // Single choice: the questionnaire selects either a verdict or the
+      // typed answer, never both.
+      const picked = e.currentTarget.querySelector<HTMLInputElement>("input[type=radio]:checked");
+      const verdict = VERDICTS.find((v) => v.id === picked?.value);
+      if (verdict) return void run(verdict);
+      if (answer) return sendAnswer([], answer);
+      setError("Approve, deny or type an answer.");
+      return;
+    }
+    // Vector sends the checked options and the typed answer together. The
+    // questionnaire posts the typed answer only while it counts it as the
+    // selected answer, so the text comes from our own state.
     const ids = new Set(item.options.map((o) => o.id));
     const chosen = new FormData(e.currentTarget)
       .getAll(ANSWER)
       .map(String)
       .filter((v) => ids.has(v));
-    const answer = typed.trim();
     if (chosen.length === 0 && !answer) {
       setError("Choose an option or type an answer.");
       return;
     }
     sendAnswer(chosen, answer);
   };
-  // Digits 1–9 pick options (the questionnaire numbers them); actions follow.
-  let index = hasOptions ? item.options.length : 0;
+  // Digits 1–9 pick choices (the questionnaire numbers them); actions follow.
+  let index = isDecision ? choices.length : 0;
 
   return (
     <article className="settle" aria-labelledby={`title-${item.id}`}>
@@ -130,19 +144,21 @@ export function ItemCard({ item, onAct, compact = false }: ItemCardProps) {
         <Outcome item={item} latest={latest} />
       )}
       {open ? (
-        <AnswerForm withOptions={hasOptions} onSubmit={submitChoices}>
-          {hasOptions && (
-            <QuestionnaireItem name={ANSWER} multiple={item.multiSelect} required className="max-w-[68ch]">
+        <AnswerForm asQuestionnaire={isDecision} onSubmit={submitAnswer}>
+          {isDecision && (
+            <QuestionnaireItem name={ANSWER} multiple={hasOptions && item.multiSelect} required className="max-w-[68ch]">
               <QuestionnaireTitle className="sr-only">
-                {item.multiSelect ? "Choose one or more" : "Choose one"}
+                {hasOptions && item.multiSelect ? "Choose one or more" : "Choose one"}
               </QuestionnaireTitle>
               <QuestionnaireDescription>
-                {item.multiSelect
-                  ? "Choose one or more, or type your own answer."
-                  : "Choose one, or type your own answer."}
+                {!hasOptions
+                  ? "Approve or deny, or type your own answer."
+                  : item.multiSelect
+                    ? "Choose one or more, or type your own answer."
+                    : "Choose one, or type your own answer."}
               </QuestionnaireDescription>
               <QuestionnaireChoices>
-                {item.options.map((opt, i) => (
+                {choices.map((opt, i) => (
                   <QuestionnaireChoice key={opt.id} value={opt.id} data-action-index={i}>
                     <span
                       className={`flex flex-wrap items-center gap-2 font-medium ${
@@ -150,7 +166,7 @@ export function ItemCard({ item, onAct, compact = false }: ItemCardProps) {
                       }`}
                     >
                       {opt.label}
-                      {opt.style === "primary" && <Badge variant="secondary">Recommended</Badge>}
+                      {hasOptions && opt.style === "primary" && <Badge variant="secondary">Recommended</Badge>}
                     </span>
                     {opt.description && (
                       <QuestionnaireChoiceDescription>{opt.description}</QuestionnaireChoiceDescription>
@@ -160,42 +176,19 @@ export function ItemCard({ item, onAct, compact = false }: ItemCardProps) {
                 <QuestionnaireInput
                   aria-label="Your own answer"
                   onChange={(e) => setTyped(e.target.value)}
-                  placeholder="Something else? Type it. It overrides any choice."
+                  placeholder={
+                    hasOptions
+                      ? "Something else? Type it. It overrides any choice."
+                      : "Something else? Type it instead."
+                  }
                 />
               </QuestionnaireChoices>
               <QuestionnaireError />
             </QuestionnaireItem>
           )}
 
-          {otherOpen && !hasOptions && (
-            <div className="mt-3 max-w-[68ch]">
-              <label className="block">
-                <span className="text-sm text-muted-foreground">
-                  Your answer. The agent gets it word for word and follows it over any choice.
-                </span>
-                <Textarea
-                  autoFocus
-                  rows={3}
-                  value={other}
-                  onChange={(e) => setOther(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape") (e.target as HTMLElement).blur();
-                    if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && other.trim()) {
-                      e.preventDefault();
-                      sendAnswer([], other);
-                    }
-                  }}
-                  className="mt-1.5 min-h-0"
-                />
-              </label>
-              <Button size="sm" disabled={busy || !other.trim()} onClick={() => sendAnswer([], other)} className="mt-2">
-                Send answer
-              </Button>
-            </div>
-          )}
-
           <div className="mt-3 flex flex-wrap items-center gap-1.5">
-            {hasOptions && (
+            {isDecision && (
               <QuestionnaireSubmit size="sm" disabled={busy}>
                 Send
               </QuestionnaireSubmit>
@@ -213,17 +206,6 @@ export function ItemCard({ item, onAct, compact = false }: ItemCardProps) {
                 {action.label}
               </Button>
             ))}
-            {isDecision && item.options.length === 0 && !otherOpen && (
-              <Button
-                size="sm"
-                variant="ghost"
-                className="text-muted-foreground"
-                data-other-toggle
-                onClick={() => setOtherOpen(true)}
-              >
-                Something else
-              </Button>
-            )}
             {!noteOpen && (
               <Button
                 size="sm"
@@ -270,19 +252,19 @@ export function ItemCard({ item, onAct, compact = false }: ItemCardProps) {
 }
 
 /**
- * Decisions with options answer through a questionnaire form: digits pick
- * an option, Enter sends. Everything else needs no form.
+ * Decisions answer through a questionnaire form: digits pick a choice,
+ * Enter sends. Alerts and updates need no form.
  */
 function AnswerForm({
-  withOptions,
+  asQuestionnaire,
   onSubmit,
   children,
 }: {
-  withOptions: boolean;
+  asQuestionnaire: boolean;
   onSubmit: (e: FormEvent<HTMLFormElement>) => void;
   children: React.ReactNode;
 }) {
-  if (!withOptions) return <div className="mt-4">{children}</div>;
+  if (!asQuestionnaire) return <div className="mt-4">{children}</div>;
   return (
     <Questionnaire
       ref={dispatchSubmit}
