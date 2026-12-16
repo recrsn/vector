@@ -35,7 +35,7 @@ export function History({ entries, onOpen }: { entries: LedgerEntry[]; onOpen: (
       <PageHeader title="History" />
 
       {entries.length === 0 ? (
-        <Empty className="border">
+        <Empty>
           <EmptyHeader>
             <EmptyTitle>Nothing yet.</EmptyTitle>
             <EmptyDescription>Your answers will be kept here.</EmptyDescription>
@@ -51,7 +51,7 @@ export function History({ entries, onOpen }: { entries: LedgerEntry[]; onOpen: (
                   {i > 0 && <ItemSeparator />}
                   <Item
                     size="sm"
-                    className="w-full rounded-md px-2 text-left hover:bg-card/60"
+                    className="w-full rounded-md px-2 text-left hover:bg-accent/50"
                     render={<button type="button" onClick={() => onOpen(entry.itemId)} />}
                   >
                     <ItemContent className="min-w-0 gap-1">

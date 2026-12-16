@@ -4,7 +4,6 @@ import { AlertTimeline } from "@vector/ui/components/AlertTimeline.tsx";
 import { ItemCard } from "@vector/ui/components/ItemCard.tsx";
 import { Priority } from "@vector/ui/components/Priority.tsx";
 import { Button } from "@vector/ui/components/ui/button";
-import { Card, CardContent } from "@vector/ui/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@vector/ui/components/ui/empty";
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@vector/ui/components/ui/item";
 import { Separator } from "@vector/ui/components/ui/separator";
@@ -52,7 +51,7 @@ function AlertRow({
       size="sm"
       variant={selected ? "outline" : "default"}
       role="listitem"
-      className={`w-full rounded-lg px-3 py-2 text-left ${selected ? "bg-card" : "hover:bg-card/60"}`}
+      className={`w-full rounded-lg px-3 py-2 text-left ${selected ? "bg-accent" : "hover:bg-accent/50"}`}
       render={<button type="button" aria-current={selected ? "true" : undefined} onClick={() => onSelect(item.id)} />}
     >
       <ItemContent className="min-w-0 gap-0.5">
@@ -165,38 +164,34 @@ export function AlertsView({ groups, focus, layout, onSelect, onBack, onAct }: A
 
         {layout === "detail" && <BackBar label="Alerts" onBack={onBack} />}
         {(layout === "split" || (layout === "detail" && focus)) && (
-          <Card
-            role="region"
+          <section
             aria-label="Selected alert"
-            style={{ "--card-bg": "var(--card)" } as React.CSSProperties}
-            className="gap-0 py-5 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto"
+            className="lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto"
           >
-            <CardContent className="px-5">
-              {focus ? (
-                <>
-                  <ItemCard key={focus.id} item={focus} onAct={onAct} />
-                  {timeline && timeline.length > 0 && (
-                    <>
-                      <Separator className="my-5" />
-                      <AlertTimeline entries={timeline} />
-                    </>
-                  )}
-                </>
-              ) : (
-                <Empty className="settle border-0 p-6">
-                  <EmptyHeader>
-                    <EmptyMedia variant="icon">
-                      <BellOff />
-                    </EmptyMedia>
-                    <EmptyTitle>{sections.length === 0 ? "No alerts yet." : "Pick an alert."}</EmptyTitle>
-                    <EmptyDescription>
-                      Agents report alerts here. Each report adds to the alert's timeline.
-                    </EmptyDescription>
-                  </EmptyHeader>
-                </Empty>
-              )}
-            </CardContent>
-          </Card>
+            {focus ? (
+              <>
+                <ItemCard key={focus.id} item={focus} onAct={onAct} />
+                {timeline && timeline.length > 0 && (
+                  <>
+                    <Separator className="my-5" />
+                    <AlertTimeline entries={timeline} />
+                  </>
+                )}
+              </>
+            ) : (
+              <Empty className="settle border-0 p-6">
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <BellOff />
+                  </EmptyMedia>
+                  <EmptyTitle>{sections.length === 0 ? "No alerts yet." : "Pick an alert."}</EmptyTitle>
+                  <EmptyDescription>
+                    Agents report alerts here. Each report adds to the alert's timeline.
+                  </EmptyDescription>
+                </EmptyHeader>
+              </Empty>
+            )}
+          </section>
         )}
       </div>
     </>

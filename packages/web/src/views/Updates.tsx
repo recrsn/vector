@@ -44,7 +44,7 @@ function UpdateRow({
 
   return (
     <Collapsible open={open} onOpenChange={onToggle} role="listitem">
-      <Item size="sm" className="w-full rounded-md px-2 text-left hover:bg-card/60" render={<CollapsibleTrigger />}>
+      <Item size="sm" className="w-full rounded-md px-2 text-left hover:bg-accent/50" render={<CollapsibleTrigger />}>
         <ItemContent className="min-w-0 gap-0.5">
           <ItemTitle className={archived ? "text-muted-foreground" : undefined}>{item.title}</ItemTitle>
           {!open && <ItemDescription className="line-clamp-1">{item.summary}</ItemDescription>}
@@ -106,7 +106,7 @@ export function Updates({ updates, openId, onToggle, onAct }: UpdatesProps) {
       <PageHeader title="Updates">{open.length > 0 && `${open.length} new`}</PageHeader>
 
       {shown.length === 0 ? (
-        <Empty className="border">
+        <Empty>
           <EmptyHeader>
             <EmptyTitle>No new updates.</EmptyTitle>
           </EmptyHeader>

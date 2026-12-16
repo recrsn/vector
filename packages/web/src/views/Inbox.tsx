@@ -2,7 +2,6 @@ import type { ItemDetail, VectorItem } from "@vector/shared";
 import { AlertTimeline } from "@vector/ui/components/AlertTimeline.tsx";
 import { ItemCard } from "@vector/ui/components/ItemCard.tsx";
 import { Button } from "@vector/ui/components/ui/button";
-import { Card, CardContent } from "@vector/ui/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@vector/ui/components/ui/empty";
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@vector/ui/components/ui/item";
 import { Separator } from "@vector/ui/components/ui/separator";
@@ -42,7 +41,7 @@ function Row({ item, selected, onSelect }: { item: VectorItem; selected: boolean
       size="sm"
       variant={selected ? "outline" : "default"}
       role="listitem"
-      className={`w-full rounded-lg px-3 py-2 text-left ${selected ? "bg-card" : "hover:bg-card/60"}`}
+      className={`w-full rounded-lg px-3 py-2 text-left ${selected ? "bg-accent" : "hover:bg-accent/50"}`}
       render={<button type="button" aria-current={selected ? "true" : undefined} onClick={() => onSelect(item.id)} />}
     >
       <ItemContent className="min-w-0 gap-0.5">
@@ -129,44 +128,40 @@ export function InboxView({ queue, held, focus, closed, layout, onSelect, onBack
 
         {layout === "detail" && <BackBar label="Inbox" onBack={onBack} />}
         {(layout === "split" || (layout === "detail" && focus)) && (
-          <Card
-            role="region"
+          <section
             aria-label="Selected item"
-            style={{ "--card-bg": "var(--card)" } as React.CSSProperties}
-            className="gap-0 py-5 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto"
+            className="lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto"
           >
-            <CardContent className="px-5">
-              {closed && layout === "split" && (
-                <Button variant="link" size="sm" onClick={onBack} className="mb-2 h-auto px-0 text-muted-foreground">
-                  <ArrowLeft />
-                  {queue.length > 0 ? "Go to the next item" : "Back to inbox"}
-                </Button>
-              )}
-              {focus ? (
-                <>
-                  <ItemCard key={focus.id} item={focus} onAct={onAct} />
-                  {"timeline" in focus && focus.timeline && focus.timeline.length > 1 && (
-                    <>
-                      <Separator className="my-5" />
-                      <AlertTimeline entries={focus.timeline} />
-                    </>
-                  )}
-                </>
-              ) : (
-                <Empty className="settle border-0 p-6">
-                  <EmptyHeader>
-                    <EmptyMedia variant="icon">
-                      <Inbox />
-                    </EmptyMedia>
-                    <EmptyTitle>{empty ? "Nothing needs you right now." : "Pick an item."}</EmptyTitle>
-                    <EmptyDescription>
-                      When an agent asks for a decision or an alert starts, it shows up in this list.
-                    </EmptyDescription>
-                  </EmptyHeader>
-                </Empty>
-              )}
-            </CardContent>
-          </Card>
+            {closed && layout === "split" && (
+              <Button variant="link" size="sm" onClick={onBack} className="mb-2 h-auto px-0 text-muted-foreground">
+                <ArrowLeft />
+                {queue.length > 0 ? "Go to the next item" : "Back to inbox"}
+              </Button>
+            )}
+            {focus ? (
+              <>
+                <ItemCard key={focus.id} item={focus} onAct={onAct} />
+                {"timeline" in focus && focus.timeline && focus.timeline.length > 1 && (
+                  <>
+                    <Separator className="my-5" />
+                    <AlertTimeline entries={focus.timeline} />
+                  </>
+                )}
+              </>
+            ) : (
+              <Empty className="settle border-0 p-6">
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <Inbox />
+                  </EmptyMedia>
+                  <EmptyTitle>{empty ? "Nothing needs you right now." : "Pick an item."}</EmptyTitle>
+                  <EmptyDescription>
+                    When an agent asks for a decision or an alert starts, it shows up in this list.
+                  </EmptyDescription>
+                </EmptyHeader>
+              </Empty>
+            )}
+          </section>
         )}
       </div>
     </>
