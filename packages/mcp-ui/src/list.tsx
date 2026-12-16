@@ -57,26 +57,22 @@ function ListView() {
               <Fragment key={item.id}>
                 {n > 0 && <ItemSeparator />}
                 <Collapsible open={open} onOpenChange={(o) => setOpenId(o ? item.id : null)} role="listitem">
-                  <CollapsibleTrigger asChild>
-                    <Item asChild size="sm" className="w-full rounded-md px-2 py-2 text-left hover:bg-accent/50">
-                      <button type="button">
-                        <ItemContent className="min-w-0">
-                          <ItemTitle className={`w-full ${active ? "" : "font-normal text-ink-soft"}`}>
-                            <span className="truncate">{item.title}</span>
-                          </ItemTitle>
-                        </ItemContent>
-                        <ItemActions>
-                          {active ? (
-                            <Priority severity={item.severity} />
-                          ) : (
-                            <span className="text-sm text-muted-foreground">
-                              {item.kind === "update" ? timeAgo(item.updatedAt) : outcomeLabel(item.status)}
-                            </span>
-                          )}
-                        </ItemActions>
-                      </button>
-                    </Item>
-                  </CollapsibleTrigger>
+                  <Item size="sm" className="w-full rounded-md px-2 py-2 text-left hover:bg-accent/50" render={<CollapsibleTrigger />}>
+                    <ItemContent className="min-w-0">
+                      <ItemTitle className={`w-full ${active ? "" : "font-normal text-ink-soft"}`}>
+                        <span className="truncate">{item.title}</span>
+                      </ItemTitle>
+                    </ItemContent>
+                    <ItemActions>
+                      {active ? (
+                        <Priority severity={item.severity} />
+                      ) : (
+                        <span className="text-sm text-muted-foreground">
+                          {item.kind === "update" ? timeAgo(item.updatedAt) : outcomeLabel(item.status)}
+                        </span>
+                      )}
+                    </ItemActions>
+                  </Item>
                   <CollapsibleContent className="px-2 pb-4">
                     <ItemCard
                       key={item.id}

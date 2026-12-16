@@ -96,6 +96,9 @@ export function ItemCard({ item, onAct, compact = false }: ItemCardProps) {
       {item.bodyMd && <Body source={item.bodyMd} />}
       <Links links={item.links} />
 
+      {open && item.kind === "alert" && (item.status === "resolved" || item.status === "silenced") && (
+        <Outcome item={item} latest={latest} />
+      )}
       {open ? (
         <div className="mt-4">
           {isDecision && item.options.length > 0 && (
@@ -127,55 +130,57 @@ export function ItemCard({ item, onAct, compact = false }: ItemCardProps) {
                       {n > 0 && <ItemSeparator />}
                       {item.multiSelect ? (
                         <Item
-                          asChild
                           size="sm"
-                          className="cursor-pointer rounded-none hover:bg-accent/50 has-[[data-state=checked]]:bg-accent"
+                          className="cursor-pointer rounded-none hover:bg-accent/50 has-[[data-checked]]:bg-accent"
+                          render={<label />}
                         >
-                          <label>
-                            <ItemMedia className="self-start pt-0.5">
-                              <Checkbox
-                                data-action-index={i}
-                                checked={picked.includes(opt.id)}
-                                disabled={busy}
-                                onCheckedChange={() => togglePick(opt.id)}
-                              />
-                            </ItemMedia>
-                            {content}
-                          </label>
+                          <ItemMedia className="self-start pt-0.5">
+                            <Checkbox
+                              data-action-index={i}
+                              checked={picked.includes(opt.id)}
+                              disabled={busy}
+                              onCheckedChange={() => togglePick(opt.id)}
+                            />
+                          </ItemMedia>
+                          {content}
                         </Item>
                       ) : (
-                        <Item asChild size="sm" className="rounded-none text-left hover:bg-accent/50">
-                          <button
+                        <Item
+                          size="sm"
+                          className="rounded-none text-left hover:bg-accent/50"
+                          render={<button
                             type="button"
                             data-action-index={i}
                             disabled={busy}
                             onClick={() => sendAnswer([opt.id])}
-                          >
-                            <ItemMedia className="w-4 self-start pt-0.5 text-xs text-muted-foreground tabular-nums">
-                              {i < 9 ? <Kbd>{i + 1}</Kbd> : null}
-                            </ItemMedia>
-                            {content}
-                          </button>
+                          />}
+                        >
+                          <ItemMedia className="w-4 self-start pt-0.5 text-xs text-muted-foreground tabular-nums">
+                            {i < 9 ? <Kbd>{i + 1}</Kbd> : null}
+                          </ItemMedia>
+                          {content}
                         </Item>
                       )}
                     </Fragment>
                   );
                 })}
                 <ItemSeparator />
-                <Item asChild size="sm" className="rounded-none text-left text-muted-foreground hover:bg-accent/50 hover:text-foreground">
-                  <button
+                <Item
+                  size="sm"
+                  className="rounded-none text-left text-muted-foreground hover:bg-accent/50 hover:text-foreground"
+                  render={<button
                     type="button"
                     data-other-toggle
                     onClick={() => setOtherOpen((o) => !o)}
                     aria-expanded={otherOpen}
-                  >
-                    <ItemMedia className="w-4">
-                      <PencilLine />
-                    </ItemMedia>
-                    <ItemContent>
-                      <ItemTitle className="font-normal">Something else</ItemTitle>
-                    </ItemContent>
-                  </button>
+                  />}
+                >
+                  <ItemMedia className="w-4">
+                    <PencilLine />
+                  </ItemMedia>
+                  <ItemContent>
+                    <ItemTitle className="font-normal">Something else</ItemTitle>
+                  </ItemContent>
                 </Item>
               </ItemGroup>
             </fieldset>

@@ -1,5 +1,5 @@
 import type { VectorItem } from "@vector/shared";
-import { needsYou } from "@vector/ui/lib/items.ts";
+import { itemPath, needsYou } from "@vector/ui/lib/items.ts";
 
 /**
  * Opt-in desktop notifications for urgent items only (P0 and P1 that need
@@ -49,7 +49,7 @@ export async function notify(item: VectorItem): Promise<void> {
     body: item.summary,
     tag: item.id,
     icon: "/icon-192.png",
-    data: { url: `/items/${encodeURIComponent(item.id)}` },
+    data: { url: itemPath(item) },
   };
   const registration = await navigator.serviceWorker?.getRegistration();
   if (registration) {

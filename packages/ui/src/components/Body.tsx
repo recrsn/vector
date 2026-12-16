@@ -25,11 +25,7 @@ export function Body({ source }: { source: string }) {
         )}
       </div>
       {overflows && (
-        <CollapsibleTrigger asChild>
-          <Button variant="link" size="sm" className="h-auto px-0 text-muted-foreground">
-            {open ? "Show less" : "Show all"}
-          </Button>
-        </CollapsibleTrigger>
+        <CollapsibleTrigger render={<Button variant="link" size="sm" className="h-auto px-0 text-muted-foreground" />}>{open ? "Show less" : "Show all"}</CollapsibleTrigger>
       )}
     </Collapsible>
   );
@@ -41,11 +37,16 @@ export function Links({ links }: { links: ItemLink[] }) {
   return (
     <div className="mt-2 flex flex-wrap gap-x-1">
       {links.map((link) => (
-        <Button key={`${link.label}-${link.url}`} asChild variant="link" size="sm" className="h-auto px-0 pr-3">
-          <a href={link.url} target="_blank" rel="noreferrer">
-            {link.label}
-            <ExternalLink className="size-3" />
-          </a>
+        <Button
+          key={`${link.label}-${link.url}`}
+          variant="link"
+          size="sm"
+          className="h-auto px-0 pr-3"
+          nativeButton={false}
+          render={<a href={link.url} target="_blank" rel="noreferrer" />}
+        >
+          {link.label}
+          <ExternalLink className="size-3" />
         </Button>
       ))}
     </div>

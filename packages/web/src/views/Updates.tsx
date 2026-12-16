@@ -43,19 +43,15 @@ function UpdateRow({
 
   return (
     <Collapsible open={open} onOpenChange={onToggle} role="listitem">
-      <CollapsibleTrigger asChild>
-        <Item asChild size="sm" className="w-full rounded-md px-2 text-left hover:bg-card/60">
-          <button type="button">
-            <ItemContent className="min-w-0 gap-0.5">
-              <ItemTitle className={archived ? "text-muted-foreground" : undefined}>{item.title}</ItemTitle>
-              {!open && <ItemDescription className="line-clamp-1">{item.summary}</ItemDescription>}
-            </ItemContent>
-            <ItemActions className="self-start text-xs text-muted-foreground tabular-nums" title={item.updatedAt}>
-              {timeAgo(item.updatedAt)}
-            </ItemActions>
-          </button>
-        </Item>
-      </CollapsibleTrigger>
+      <Item size="sm" className="w-full rounded-md px-2 text-left hover:bg-card/60" render={<CollapsibleTrigger />}>
+        <ItemContent className="min-w-0 gap-0.5">
+          <ItemTitle className={archived ? "text-muted-foreground" : undefined}>{item.title}</ItemTitle>
+          {!open && <ItemDescription className="line-clamp-1">{item.summary}</ItemDescription>}
+        </ItemContent>
+        <ItemActions className="self-start text-xs text-muted-foreground tabular-nums" title={item.updatedAt}>
+          {timeAgo(item.updatedAt)}
+        </ItemActions>
+      </Item>
 
       <CollapsibleContent>
         <div className="settle px-2 pb-4">

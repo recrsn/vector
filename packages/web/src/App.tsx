@@ -1,14 +1,22 @@
 import type { VectorItem } from "@vector/shared";
 import type { ItemAction } from "@vector/ui/lib/actions.ts";
-import { byUrgency, needsYou, onHold } from "@vector/ui/lib/items.ts";
+import { byUrgency, itemPath, needsYou, onHold } from "@vector/ui/lib/items.ts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, AlertDescription } from "@vector/ui/components/ui/alert";
 import { Button } from "@vector/ui/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@vector/ui/components/ui/empty";
 import { Kbd, KbdGroup } from "@vector/ui/components/ui/kbd";
-import { Tabs, TabsList, TabsTrigger } from "@vector/ui/components/ui/tabs";
+import { Badge } from "@vector/ui/components/ui/badge";
+import {
+  NavigationMenu,
+  NavigationMenuItem,
+  NavigationMenuLink,
+  NavigationMenuList,
+  navigationMenuTriggerStyle,
+} from "@vector/ui/components/ui/navigation-menu";
+import { cn } from "cn";
 import { Info, Search, WifiOff } from "lucide-react";
-import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
+import { NavLink, Outlet, ScrollRestoration, useLocation, useNavigate } from "react-router";
 import { act, fetchActiveItems } from "./api.ts";
 import type { AppContext } from "./app-context.ts";
 import { isTyping } from "./lib/keys.ts";
@@ -110,9 +118,19 @@ export function Layout() {
       // Brief blips are normal; only mention a lasting outage.
       offlineTimer = setTimeout(() => setOffline(true), 4000);
     };
-    for (const type of ["item.updated", "item.resolved"]) {
-      es.addEventListener(type, onChange);
-    }
+    es.addEventListener("item.resolved", onChange);
+    es.addEventListener("item.updated", (event) => {
+      onChange();
+      try {
+        const change = JSON.parse((event as MessageEvent<string>).data) as {
+          item: VectorItem;
+          reopened?: boolean;
+        };
+        if (change.reopened && shouldNotify(change.item)) void notify(change.item);
+      } catch {
+        // A malformed event only skips the notification.
+      }
+    });
     es.addEventListener("item.created", (event) => {
       onChange();
       try {
@@ -151,7 +169,7 @@ export function Layout() {
   const openItem = useCallback(
     (item: VectorItem) => {
       setDone(null);
-      navigate(item.kind === "update" ? `/updates/${item.id}` : `/items/${item.id}`);
+      navigate(itemPath(item));
     },
     [navigate],
   );
@@ -177,6 +195,7 @@ export function Layout() {
   const commands = useMemo<Command[]>(() => {
     const list: Command[] = [
       { id: "go-inbox", label: "Go to Inbox", group: "Actions", run: () => navigate("/") },
+      { id: "go-alerts", label: "Go to Alerts", group: "Actions", run: () => navigate("/alerts") },
       { id: "go-updates", label: "Go to Updates", group: "Actions", run: () => navigate("/updates") },
       { id: "go-history", label: "Go to History", group: "Actions", run: () => navigate("/history") },
       {
@@ -233,6 +252,12 @@ export function Layout() {
 
   const tabs = [
     { to: "/", label: "Inbox", count: queue.length, match: (p: string) => p === "/" || p.startsWith("/items") },
+    {
+      to: "/alerts",
+      label: "Alerts",
+      count: items.filter((i) => i.kind === "alert" && i.status === "firing").length,
+      match: (p: string) => p.startsWith("/alerts"),
+    },
     { to: "/updates", label: "Updates", match: (p: string) => p.startsWith("/updates") },
     { to: "/history", label: "History", match: (p: string) => p.startsWith("/history") },
   ];
@@ -251,32 +276,53 @@ export function Layout() {
 
   return (
     <div className="mx-auto min-h-screen max-w-[76rem] px-[max(1rem,env(safe-area-inset-left))] pb-[max(4rem,env(safe-area-inset-bottom))]">
-      <header className="flex items-center gap-5 pt-[max(1rem,env(safe-area-inset-top))] pb-5">
-        <span className="font-display text-lg font-semibold tracking-tight">vector</span>
-        <Tabs value={tabs.find((t) => t.match(pathname))?.to ?? ""}>
-          <TabsList aria-label="Main" className="h-8">
-            {tabs.map((tab) => (
-              <TabsTrigger key={tab.to} value={tab.to} asChild className="px-2.5">
-                <NavLink to={tab.to} onClick={() => setDone(null)}>
-                  {tab.label}
-                  {tab.count ? <span className="text-muted-foreground tabular-nums">{tab.count}</span> : null}
-                </NavLink>
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
-        <div className="ml-auto flex items-center gap-4">
-          {offline && <span className="text-sm text-muted-foreground">Reconnecting…</span>}
+      <header className="flex items-center gap-3 sm:gap-5 pt-[max(1rem,env(safe-area-inset-top))] pb-5">
+        <span className="hidden font-display text-lg font-semibold tracking-tight sm:inline">vector</span>
+        <NavigationMenu aria-label="Main">
+          <NavigationMenuList className="gap-0.5">
+            {tabs.map((tab) => {
+              const active = tab.match(pathname);
+              return (
+                <NavigationMenuItem key={tab.to}>
+                  <NavigationMenuLink
+                    active={active}
+                    className={cn(
+                      navigationMenuTriggerStyle(),
+                      "h-8 flex-row gap-1.5 bg-transparent px-2 text-muted-foreground sm:px-3 data-active:bg-accent data-active:text-foreground",
+                    )}
+                    render={
+                      <NavLink to={tab.to} aria-current={active ? "page" : undefined} onClick={() => setDone(null)} />
+                    }
+                  >
+                    {tab.label}
+                    {tab.count ? (
+                      <Badge variant="secondary" className="h-5 min-w-5 rounded-full px-1.5 tabular-nums">
+                        {tab.count}
+                      </Badge>
+                    ) : null}
+                  </NavigationMenuLink>
+                </NavigationMenuItem>
+              );
+            })}
+          </NavigationMenuList>
+        </NavigationMenu>
+        <div className="ml-auto flex items-center gap-3 sm:gap-4">
+          {offline && (
+            <span role="status" className="flex items-center gap-1.5 text-sm text-muted-foreground">
+              <WifiOff className="size-4 sm:hidden" aria-hidden />
+              <span className="max-sm:sr-only">Reconnecting…</span>
+            </span>
+          )}
           <Button
             variant="outline"
             size="sm"
             onClick={() => setOverlay("commands")}
             aria-label="Open commands"
             title="Commands (⌘K). Press ? for shortcuts."
-            className="text-muted-foreground"
+            className="text-muted-foreground max-sm:size-8 max-sm:px-0"
           >
             <Search />
-            <KbdGroup>
+            <KbdGroup className="max-sm:hidden">
               <Kbd>⌘</Kbd>
               <Kbd>K</Kbd>
             </KbdGroup>
@@ -309,6 +355,7 @@ export function Layout() {
           <Outlet context={context} />
         )}
       </main>
+      <ScrollRestoration />
 
       <CommandMenu
         open={overlay === "commands"}

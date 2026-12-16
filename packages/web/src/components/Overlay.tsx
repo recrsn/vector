@@ -1,4 +1,5 @@
 import {
+  Command as CommandRoot,
   CommandDialog,
   CommandEmpty,
   CommandGroup,
@@ -44,26 +45,28 @@ export function CommandMenu({
       description="Find an item or go somewhere"
       showCloseButton={false}
     >
-      <CommandInput placeholder="Find an item or go somewhere" />
-      <CommandList>
-        <CommandEmpty>Nothing matches. Try fewer words.</CommandEmpty>
-        {groups.map((g) => (
-          <CommandGroup key={g.name} heading={g.name}>
-            {g.list.map((cmd) => (
-              <CommandItem
-                key={cmd.id}
-                value={`${cmd.label} ${cmd.id}`}
-                onSelect={() => {
-                  onOpenChange(false);
-                  void cmd.run();
-                }}
-              >
-                <span className="truncate">{cmd.label}</span>
-              </CommandItem>
-            ))}
-          </CommandGroup>
-        ))}
-      </CommandList>
+      <CommandRoot>
+        <CommandInput placeholder="Find an item or go somewhere" />
+        <CommandList>
+          <CommandEmpty>Nothing matches. Try fewer words.</CommandEmpty>
+          {groups.map((g) => (
+            <CommandGroup key={g.name} heading={g.name}>
+              {g.list.map((cmd) => (
+                <CommandItem
+                  key={cmd.id}
+                  value={`${cmd.label} ${cmd.id}`}
+                  onSelect={() => {
+                    onOpenChange(false);
+                    void cmd.run();
+                  }}
+                >
+                  <span className="truncate">{cmd.label}</span>
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          ))}
+        </CommandList>
+      </CommandRoot>
     </CommandDialog>
   );
 }

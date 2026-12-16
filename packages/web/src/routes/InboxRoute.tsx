@@ -6,6 +6,7 @@ import { useNavigate, useParams } from "react-router";
 import { fetchItemDetail } from "../api.ts";
 import { useApp } from "../app-context.ts";
 import { isTyping } from "../lib/keys.ts";
+import { useStack, useWide } from "../lib/layout.ts";
 import { InboxView } from "../views/Inbox.tsx";
 
 /**
@@ -17,10 +18,13 @@ export function InboxRoute() {
   const navigate = useNavigate();
   const { items, queue, held, reloads, done, setDone, act } = useApp();
   const [detail, setDetail] = useState<ItemDetail | null>(null);
+  const wide = useWide();
+  const stack = useStack("/");
 
+  // Side by side, `/` opens the most urgent item. Stacked, `/` is the list.
   useEffect(() => {
-    if (!itemId && queue[0]) navigate(`/items/${queue[0].id}`, { replace: true });
-  }, [itemId, queue, navigate]);
+    if (wide && !itemId && queue[0]) navigate(`/items/${queue[0].id}`, { replace: true });
+  }, [wide, itemId, queue, navigate]);
 
   // Full detail for the item on screen, refreshed on every reload. This also
   // covers items that are closed or outside the active lists.
@@ -55,18 +59,21 @@ export function InboxRoute() {
   const select = useCallback(
     (id: string) => {
       setDone(null);
-      navigate(`/items/${id}`);
+      if (wide) navigate(`/items/${id}`, { preventScrollReset: true });
+      else stack.open(`/items/${id}`, Boolean(itemId));
     },
-    [navigate, setDone],
+    [wide, itemId, stack, navigate, setDone],
   );
 
   const onAct = useCallback(
     async (item: VectorItem, action: ItemAction, note?: string) => {
       const fresh = await act(item, action, note);
       const next = (fresh ?? []).filter((i) => i.id !== item.id && needsYou(i)).sort(byUrgency)[0];
-      navigate(next ? `/items/${next.id}` : "/", { replace: true });
+      if (wide) navigate(next ? `/items/${next.id}` : "/", { replace: true, preventScrollReset: true });
+      else if (next) stack.open(`/items/${next.id}`, true);
+      else stack.back();
     },
-    [act, navigate],
+    [wide, stack, act, navigate],
   );
 
   // Keyboard. No single key sends an answer: digits only move focus to a button.
@@ -108,7 +115,8 @@ export function InboxRoute() {
       closed={closed}
       done={done}
       onSelect={select}
-      onBack={() => navigate("/")}
+      layout={wide ? "split" : itemId ? "detail" : "list"}
+      onBack={() => (wide ? navigate("/") : stack.back())}
       onAct={onAct}
     />
   );

@@ -79,3 +79,11 @@ const OUTCOME: Partial<Record<ItemStatus, string>> = {
 export function outcomeLabel(status: ItemStatus): string {
   return OUTCOME[status] ?? humanize(status);
 }
+
+/** The web page that shows an item. */
+export function itemPath(item: Pick<VectorItem, "id" | "kind">): string {
+  const id = encodeURIComponent(item.id);
+  if (item.kind === "alert") return `/alerts/${id}`;
+  if (item.kind === "update") return `/updates/${id}`;
+  return `/items/${id}`;
+}

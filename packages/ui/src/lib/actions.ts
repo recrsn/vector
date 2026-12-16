@@ -9,7 +9,7 @@ export type ActionIntent =
       optionIds?: string[];
       answer?: string;
     }
-  | { type: "status"; status: "acknowledged" | "resolved" | "silenced" | "archived" };
+  | { type: "status"; status: "firing" | "acknowledged" | "resolved" | "silenced" | "archived" };
 
 export interface ItemAction {
   id: string;
@@ -93,7 +93,28 @@ export function actionsFor(item: VectorItem): ItemAction[] {
   if (item.kind === "decision") return decisionActions(item);
 
   if (item.kind === "alert") {
-    if (item.status === "resolved" || item.status === "silenced") return [];
+    if (item.status === "silenced") {
+      return [
+        {
+          id: "unsilence",
+          label: "Unsilence",
+          doneLabel: "Unsilenced",
+          tone: "neutral",
+          intent: { type: "status", status: "firing" },
+        },
+      ];
+    }
+    if (item.status === "resolved") {
+      return [
+        {
+          id: "reopen",
+          label: "Reopen",
+          doneLabel: "Reopened",
+          tone: "quiet",
+          intent: { type: "status", status: "firing" },
+        },
+      ];
+    }
     const actions: ItemAction[] = [
       {
         id: "resolve",

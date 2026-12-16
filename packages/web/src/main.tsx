@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { createBrowserRouter, Navigate, RouterProvider } from "react-router";
 import { Layout } from "./App.tsx";
+import { AlertsRoute } from "./routes/AlertsRoute.tsx";
 import { InboxRoute } from "./routes/InboxRoute.tsx";
 import { HistoryRoute, UpdatesRoute } from "./routes/OtherRoutes.tsx";
 import "./styles.css";
@@ -12,6 +13,8 @@ const router = createBrowserRouter([
     children: [
       { index: true, element: <InboxRoute /> },
       { path: "items/:itemId", element: <InboxRoute /> },
+      { path: "alerts", element: <AlertsRoute /> },
+      { path: "alerts/:itemId", element: <AlertsRoute /> },
       { path: "updates", element: <UpdatesRoute /> },
       { path: "updates/:itemId", element: <UpdatesRoute /> },
       { path: "history", element: <HistoryRoute /> },

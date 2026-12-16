@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { fetchLedger, type LedgerEntry } from "../api.ts";
+import { itemPath } from "@vector/ui/lib/items.ts";
 import { useApp } from "../app-context.ts";
 import { History } from "../views/History.tsx";
 import { Updates } from "../views/Updates.tsx";
@@ -15,7 +16,7 @@ export function UpdatesRoute() {
       <Updates
         updates={updates}
         openId={itemId ?? null}
-        onToggle={(id) => navigate(id ? `/updates/${id}` : "/updates", { replace: true })}
+        onToggle={(id) => navigate(id ? `/updates/${id}` : "/updates", { replace: true, preventScrollReset: true })}
         onAct={async (item, action) => {
           await act(item, action);
         }}
@@ -46,7 +47,13 @@ export function HistoryRoute() {
 
   return (
     <div className="max-w-[48rem]">
-      <History entries={entries} onOpen={(id) => navigate(`/items/${id}`)} />
+      <History
+        entries={entries}
+        onOpen={(id) => {
+          const entry = entries.find((e) => e.itemId === id);
+          navigate(entry ? itemPath({ id, kind: entry.itemKind }) : `/items/${id}`);
+        }}
+      />
     </div>
   );
 }

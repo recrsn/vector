@@ -55,26 +55,24 @@ export function History({
               {list.map((entry, i) => (
                 <Fragment key={entry.id}>
                   {i > 0 && <ItemSeparator />}
-                  <Item asChild size="sm" className="w-full rounded-md px-2 text-left hover:bg-card/60">
-                    <button type="button" onClick={() => onOpen(entry.itemId)}>
-                      <ItemContent className="min-w-0 gap-1">
-                        <ItemTitle className="block font-normal text-ink-soft">
-                          <span className="font-medium text-foreground">{describeAction(entry)}</span>{" "}
-                          {entry.itemTitle}
-                        </ItemTitle>
-                        {entry.answer && (
-                          <ItemDescription className="line-clamp-none whitespace-pre-wrap text-ink-soft">
-                            “{entry.answer}”
-                          </ItemDescription>
-                        )}
-                        {entry.note && (
-                          <ItemDescription className="line-clamp-none">{entry.note}</ItemDescription>
-                        )}
-                      </ItemContent>
-                      <ItemActions className="self-start text-xs text-muted-foreground tabular-nums" title={entry.createdAt}>
-                        {clockTime(entry.createdAt)}
-                      </ItemActions>
-                    </button>
+                  <Item size="sm" className="w-full rounded-md px-2 text-left hover:bg-card/60" render={<button type="button" onClick={() => onOpen(entry.itemId)} />}>
+                    <ItemContent className="min-w-0 gap-1">
+                      <ItemTitle className="block font-normal text-ink-soft">
+                        <span className="font-medium text-foreground">{describeAction(entry)}</span>{" "}
+                        {entry.itemTitle}
+                      </ItemTitle>
+                      {entry.answer && (
+                        <ItemDescription className="line-clamp-none whitespace-pre-wrap text-ink-soft">
+                          “{entry.answer}”
+                        </ItemDescription>
+                      )}
+                      {entry.note && (
+                        <ItemDescription className="line-clamp-none">{entry.note}</ItemDescription>
+                      )}
+                    </ItemContent>
+                    <ItemActions className="self-start text-xs text-muted-foreground tabular-nums" title={entry.createdAt}>
+                      {clockTime(entry.createdAt)}
+                    </ItemActions>
                   </Item>
                 </Fragment>
               ))}
