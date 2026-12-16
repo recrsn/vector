@@ -210,8 +210,48 @@ describe("VectorStore (Kysely + bun:sqlite)", () => {
       eventType: "alert.updated",
       afterCursor: 0,
     });
-    expect(events.events).toHaveLength(1);
-    expect(events.events[0]?.payload.status).toBe("resolved");
+    // Created, then resolved; the repeat firing report emits nothing.
+    expect(events.events.map((e) => [e.payload.previousStatus, e.payload.status])).toEqual([
+      [null, "firing"],
+      ["firing", "resolved"],
+    ]);
+    expect(events.events[0]?.payload).toMatchObject({
+      itemId: first.item.id,
+      dedupeKey: "monitor:card-retries",
+      title: "Card payment retries above limit",
+      summary: "Retries passed the limit again after a recovery",
+      severity: "P1",
+      previousSeverity: null,
+      source: "alert-bot",
+      links: [],
+      metadata: {},
+    });
+  });
+
+  it("emits alert.updated when a report changes the severity", async () => {
+    const report = (severity: "P0" | "P1", summary: string) =>
+      store.recordAlert({
+        title: "Queue backlog",
+        summary,
+        category: "alert",
+        severity,
+        state: "firing",
+        source: "scout",
+        dedupeKey: "queue:backlog",
+      });
+    await report("P1", "Backlog at 5k");
+    await report("P1", "Backlog at 6k");
+    await report("P0", "Backlog at 50k");
+
+    const { events } = await store.pollMcpEvents({ eventType: "alert.updated", afterCursor: 0 });
+    expect(events).toHaveLength(2);
+    expect(events[1]?.payload).toMatchObject({
+      status: "firing",
+      previousStatus: "firing",
+      severity: "P0",
+      previousSeverity: "P1",
+      summary: "Backlog at 50k",
+    });
   });
 
   it("keeps one alert per key with a timeline, and reopens it when it fires again", async () => {

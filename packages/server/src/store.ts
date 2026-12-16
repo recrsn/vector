@@ -18,6 +18,7 @@ import type {
   Resolution,
   ResolvedVia,
   ResolveDecisionInput,
+  Severity,
   StatsSummary,
   UpdateItemInput,
   VectorItem,
@@ -226,6 +227,30 @@ export function matchesEventFilter(
   if (filter.action && event.payload.action !== filter.action) return false;
   if (filter.severity && event.payload.severity !== filter.severity) return false;
   return true;
+}
+
+/** Payload of an alert.updated event. previousStatus is null for a new alert. */
+function alertEventPayload(
+  item: VectorItem,
+  previousStatus: AlertStatus | null,
+  previousSeverity: Severity | null,
+  at: string,
+): Record<string, unknown> {
+  return {
+    itemId: item.id,
+    dedupeKey: item.dedupeKey,
+    title: item.title,
+    summary: item.summary,
+    status: item.status,
+    previousStatus,
+    severity: item.severity,
+    previousSeverity,
+    category: item.category,
+    source: item.source,
+    links: item.links,
+    metadata: item.metadata,
+    updatedAt: at,
+  };
 }
 
 export class VectorStore {
@@ -564,7 +589,12 @@ export class VectorStore {
       });
 
       const item = fromAlert(inserted);
-      this.emit({ type: "item.created", item });
+      const mcpEvent = await this.appendMcpEvent(
+        "alert.updated",
+        item,
+        alertEventPayload(item, null, null, ts),
+      );
+      this.emit({ type: "item.created", item, mcpEvent });
       return { item, deduplicated: false, reopened: false };
     }
 
@@ -624,18 +654,14 @@ export class VectorStore {
 
     const item = fromAlert(updated);
     let mcpEvent: McpEventRecord | undefined;
-    if (nextStatus !== previous) {
-      mcpEvent = await this.appendMcpEvent("alert.updated", item, {
-        itemId: item.id,
-        status: item.status,
-        previousStatus: previous,
-        severity: item.severity,
-        category: item.category,
-        source: item.source,
-        links: item.links,
-        metadata: item.metadata,
-        updatedAt: ts,
-      });
+    // Only status and severity changes wake subscribers; a repeat report
+    // with the same status and severity stays quiet.
+    if (nextStatus !== previous || input.severity !== existing.severity) {
+      mcpEvent = await this.appendMcpEvent(
+        "alert.updated",
+        item,
+        alertEventPayload(item, previous, existing.severity as Severity, ts),
+      );
     }
     this.emit({ type: "item.updated", item, mcpEvent, reopened });
     return { item, deduplicated: true, reopened };
@@ -1041,17 +1067,9 @@ export class VectorStore {
     let mcpEvent: McpEventRecord | undefined;
     if (statusChanged) {
       mcpEvent = await this.appendMcpEvent("alert.updated", item, {
-        itemId: item.id,
-        status: item.status,
-        previousStatus: previous,
-        severity: item.severity,
-        category: item.category,
-        source: item.source,
+        ...alertEventPayload(item, previous, item.severity, ts),
         note,
         resolvedVia,
-        links: item.links,
-        metadata: item.metadata,
-        updatedAt: ts,
       });
     }
 

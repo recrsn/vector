@@ -401,7 +401,7 @@ const EVENT_CATALOG = [
   {
     name: "alert.updated",
     description:
-      "Emitted when an alert's status changes: acknowledged, silenced, resolved, or firing again. The payload has status and previousStatus.",
+      "Emitted when an alert is created (previousStatus is null), when its status changes (acknowledged, silenced, resolved, firing again), or when a report changes its severity. A repeat report with the same status and severity emits nothing.",
     deliveryModes: ["push", "poll", "webhook"],
     inputSchema: {
       type: "object",
@@ -415,11 +415,19 @@ const EVENT_CATALOG = [
       type: "object",
       properties: {
         itemId: { type: "string" },
+        dedupeKey: { type: ["string", "null"] },
+        title: { type: "string" },
+        summary: { type: "string" },
         status: { type: "string" },
+        previousStatus: { type: ["string", "null"], description: "null for a new alert" },
         severity: { type: "string" },
+        previousSeverity: { type: ["string", "null"], description: "null for a new alert" },
         category: { type: "string" },
         source: { type: ["string", "null"] },
-        note: { type: ["string", "null"] },
+        links: { type: "array" },
+        metadata: { type: "object" },
+        note: { type: ["string", "null"], description: "Set when a person or agent changed the status" },
+        resolvedVia: { type: "string", enum: ["ui", "mcp"] },
         updatedAt: { type: "string" },
       },
     },
