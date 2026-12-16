@@ -143,6 +143,106 @@ export async function seedDemoData(store: VectorStore): Promise<void> {
     },
   });
 
+  // A disk alert that grows worse, is acknowledged, recovers, and fires again.
+  const disk = {
+    category: "capacity",
+    source: "infra-watch",
+    dedupeKey: "demo:alert:disk-db3",
+    links: [{ label: "Dashboard", url: "https://grafana.example.com/d/db-3" }],
+  };
+  const first = await store.recordAlert({
+    ...disk,
+    title: "Disk 88% on db-3",
+    summary: "Data volume on db-3 passed the 85% warning line.",
+    severity: "P2",
+    state: "firing",
+    metadata: { host: "db-3", usedPercent: 88 },
+  });
+  // Three checks with nothing new: the timeline folds them into one row.
+  for (let check = 0; check < 3; check++) {
+    await store.recordAlert({
+      ...disk,
+      title: "Disk 88% on db-3",
+      summary: "Data volume on db-3 passed the 85% warning line.",
+      severity: "P2",
+      state: "firing",
+      metadata: { host: "db-3", usedPercent: 88 },
+    });
+  }
+  await store.recordAlert({
+    ...disk,
+    title: "Disk 94% on db-3",
+    summary: "Usage grows about 2% an hour. Full in roughly 3 hours at this rate.",
+    bodyMd: [
+      "## Biggest growth",
+      "",
+      "| Table | Growth / h |",
+      "| --- | ---: |",
+      "| `audit_log` | 1.4 GB |",
+      "| `job_runs` | 0.3 GB |",
+      "",
+      "The `audit_log` retention job has not run since 02:00.",
+    ].join("\n"),
+    severity: "P1",
+    state: "firing",
+    metadata: { host: "db-3", usedPercent: 94 },
+  });
+  await store.updateItem(
+    { itemId: first.item.id, status: "acknowledged", note: "Restarting the retention job now." },
+    "ui",
+  );
+  await store.recordAlert({
+    ...disk,
+    title: "Disk 71% on db-3",
+    summary: "Retention job ran and freed 40 GB. Usage is back under the warning line.",
+    severity: "P2",
+    state: "resolved",
+    metadata: { host: "db-3", usedPercent: 71 },
+  });
+  await store.recordAlert({
+    ...disk,
+    title: "Disk 87% on db-3",
+    summary: "Usage passed the warning line again. The retention job failed on its next run.",
+    severity: "P1",
+    state: "firing",
+    metadata: { host: "db-3", usedPercent: 87 },
+  });
+
+  // A noisy alert someone silenced.
+  const flaky = await store.recordAlert({
+    title: "Synthetic login check flapping",
+    summary: "The EU login check fails about once an hour, then passes.",
+    category: "synthetics",
+    severity: "P2",
+    state: "firing",
+    source: "uptime-bot",
+    dedupeKey: "demo:alert:login-flap",
+  });
+  await store.updateItem(
+    { itemId: flaky.item.id, status: "silenced", note: "Known probe issue in eu-west1. Vendor ticket open." },
+    "ui",
+  );
+
+  // A short alert that resolved on its own.
+  await store.recordAlert({
+    title: "Queue lag above 30 s on email-jobs",
+    summary: "Consumer lag reached 42 s during the nightly batch.",
+    category: "alert",
+    severity: "P2",
+    state: "firing",
+    source: "alert-bot",
+    dedupeKey: "demo:alert:queue-lag",
+  });
+  await store.recordAlert({
+    title: "Queue lag above 30 s on email-jobs",
+    summary: "Lag is back to 2 s after the batch finished.",
+    category: "alert",
+    severity: "P2",
+    state: "resolved",
+    source: "alert-bot",
+    dedupeKey: "demo:alert:queue-lag",
+  });
+
   await store.recordUpdate({
     title: "Checkout Is Healthy Again",
     summary:

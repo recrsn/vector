@@ -174,11 +174,179 @@ const migration002FlexibleAnswers: Migration = {
   },
 };
 
+const ITEM_COLUMNS = `
+  id TEXT PRIMARY KEY,
+  category TEXT NOT NULL DEFAULT 'general',
+  status TEXT NOT NULL,
+  severity TEXT NOT NULL DEFAULT 'P2',
+  title TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  body_md TEXT,
+  occurrence_count INTEGER NOT NULL DEFAULT 1,
+  revision INTEGER NOT NULL DEFAULT 1,
+  source TEXT,
+  links_json TEXT NOT NULL DEFAULT '[]',
+  metadata_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  last_seen_at TEXT NOT NULL`;
+
+const COMMON = `id, category, status, severity, title, summary, body_md, dedupe_key,
+  occurrence_count, revision, source, links_json, metadata_json, created_at, updated_at, last_seen_at`;
+
+/**
+ * One table per kind: decisions, alerts and updates. Alerts get a timeline
+ * with one entry for each report, edit and status change.
+ * The read-only view all_items joins the three tables for lists and lookups.
+ *
+ * Alert identity becomes the dedupe key: earlier alerts that share a key
+ * merge into the newest one, with their history.
+ */
+const migration003SplitTables: Migration = {
+  async up(db: Kysely<unknown>) {
+    const run = (q: string) => sql.raw(q).execute(db);
+
+    await run(`CREATE TABLE decisions (${ITEM_COLUMNS},
+      dedupe_key TEXT,
+      options_json TEXT NOT NULL DEFAULT '[]',
+      multi_select INTEGER NOT NULL DEFAULT 0)`);
+    await run(`CREATE INDEX idx_decisions_status ON decisions (status, updated_at)`);
+    await run(`CREATE INDEX idx_decisions_dedupe_key ON decisions (dedupe_key)`);
+    await run(`INSERT INTO decisions (${COMMON}, options_json, multi_select)
+      SELECT ${COMMON}, options_json, multi_select FROM items WHERE kind = 'decision'`);
+
+    await run(`CREATE TABLE updates (${ITEM_COLUMNS}, dedupe_key TEXT)`);
+    await run(`CREATE INDEX idx_updates_status ON updates (status, updated_at)`);
+    await run(`CREATE INDEX idx_updates_dedupe_key ON updates (dedupe_key)`);
+    await run(`INSERT INTO updates (${COMMON}) SELECT ${COMMON} FROM items WHERE kind = 'update'`);
+
+    // Alerts: one row per dedupe key. The newest alert for a key survives.
+    await run(`UPDATE items SET dedupe_key = id WHERE kind = 'alert' AND dedupe_key IS NULL`);
+    await run(`CREATE TEMP TABLE alert_merge AS
+      SELECT a.id AS old_id, (
+        SELECT b.id FROM items b
+        WHERE b.kind = 'alert' AND b.dedupe_key = a.dedupe_key
+        ORDER BY b.updated_at DESC, b.id DESC LIMIT 1
+      ) AS new_id
+      FROM items a WHERE a.kind = 'alert'`);
+    await run(`CREATE TABLE alerts (${ITEM_COLUMNS},
+      dedupe_key TEXT NOT NULL UNIQUE,
+      fired_at TEXT NOT NULL,
+      resolved_at TEXT)`);
+    await run(`CREATE INDEX idx_alerts_status ON alerts (status, updated_at)`);
+    await run(`INSERT INTO alerts (${COMMON}, fired_at, resolved_at)
+      SELECT s.id, s.category, s.status, s.severity, s.title, s.summary, s.body_md, s.dedupe_key,
+        (SELECT SUM(o.occurrence_count) FROM items o WHERE o.kind = 'alert' AND o.dedupe_key = s.dedupe_key),
+        s.revision, s.source, s.links_json, s.metadata_json,
+        (SELECT MIN(o.created_at) FROM items o WHERE o.kind = 'alert' AND o.dedupe_key = s.dedupe_key),
+        s.updated_at, s.last_seen_at,
+        s.created_at,
+        CASE WHEN s.status = 'resolved' THEN s.updated_at END
+      FROM items s WHERE s.kind = 'alert' AND s.id IN (SELECT new_id FROM alert_merge)`);
+
+    // Rebuild the child tables without the foreign key to items, and point
+    // merged alerts' rows at the surviving alert.
+    const remap = `COALESCE((SELECT new_id FROM alert_merge WHERE old_id = item_id), item_id)`;
+    await run(`CREATE TABLE resolutions_new (
+      id TEXT PRIMARY KEY,
+      item_id TEXT NOT NULL,
+      action TEXT NOT NULL,
+      note TEXT,
+      resolved_via TEXT NOT NULL,
+      metadata_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL,
+      option_ids_json TEXT NOT NULL DEFAULT '[]',
+      answer TEXT)`);
+    await run(`INSERT INTO resolutions_new
+      SELECT id, ${remap}, action, note, resolved_via, metadata_json, created_at, option_ids_json, answer
+      FROM resolutions`);
+    await run(`CREATE TABLE item_events_new (
+      id TEXT PRIMARY KEY,
+      item_id TEXT NOT NULL,
+      event_type TEXT NOT NULL,
+      message TEXT NOT NULL,
+      payload_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL)`);
+    await run(`INSERT INTO item_events_new
+      SELECT id, ${remap}, event_type, message, payload_json, created_at FROM item_events`);
+    await run(`DROP TABLE resolutions`);
+    await run(`DROP TABLE item_events`);
+    await run(`ALTER TABLE resolutions_new RENAME TO resolutions`);
+    await run(`ALTER TABLE item_events_new RENAME TO item_events`);
+    await run(`CREATE INDEX idx_resolutions_item_id ON resolutions (item_id, created_at)`);
+    await run(`CREATE INDEX idx_item_events_item_id ON item_events (item_id, created_at)`);
+
+    await run(`CREATE TABLE alert_timeline_entries (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      id TEXT NOT NULL UNIQUE,
+      alert_id TEXT NOT NULL REFERENCES alerts (id) ON DELETE CASCADE,
+      kind TEXT NOT NULL,
+      actor TEXT NOT NULL,
+      state TEXT,
+      status TEXT NOT NULL,
+      previous_status TEXT,
+      severity TEXT NOT NULL,
+      title TEXT,
+      summary TEXT,
+      body_md TEXT,
+      links_json TEXT NOT NULL DEFAULT '[]',
+      metadata_json TEXT NOT NULL DEFAULT '{}',
+      changes_json TEXT NOT NULL DEFAULT '[]',
+      note TEXT,
+      repeats INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      last_at TEXT NOT NULL)`);
+    await run(`CREATE INDEX idx_alert_timeline_alert ON alert_timeline_entries (alert_id, seq)`);
+
+    // Old alert events become timeline entries. They have no data snapshot.
+    await run(`INSERT INTO alert_timeline_entries
+        (id, alert_id, kind, actor, state, status, previous_status, severity, note, created_at, last_at)
+      SELECT
+        'ate_' || substr(e.id, 5),
+        e.item_id,
+        CASE WHEN e.event_type LIKE 'status.%' THEN 'status'
+             WHEN e.event_type = 'item.updated' THEN 'edit'
+             ELSE 'report' END,
+        CASE WHEN e.event_type LIKE 'status.%' OR e.event_type = 'item.updated'
+             THEN COALESCE(json_extract(e.payload_json, '$.resolvedVia'), 'ui')
+             ELSE 'source' END,
+        CASE e.event_type
+             WHEN 'alert.created' THEN COALESCE(json_extract(e.payload_json, '$.state'), 'firing')
+             WHEN 'alert.recurred' THEN 'firing'
+             WHEN 'alert.resolved' THEN 'resolved' END,
+        COALESCE(json_extract(e.payload_json, '$.status'), json_extract(e.payload_json, '$.state'),
+          CASE e.event_type WHEN 'alert.resolved' THEN 'resolved' ELSE 'firing' END),
+        CASE e.event_type
+             WHEN 'alert.recurred' THEN 'firing'
+             WHEN 'alert.resolved' THEN 'firing' END,
+        COALESCE(json_extract(e.payload_json, '$.severity'), a.severity),
+        (SELECT r.note FROM resolutions r
+          WHERE r.item_id = e.item_id AND r.action = json_extract(e.payload_json, '$.status')
+            AND abs(julianday(r.created_at) - julianday(e.created_at)) < 0.00002
+          LIMIT 1),
+        e.created_at,
+        e.created_at
+      FROM item_events e JOIN alerts a ON a.id = e.item_id
+      ORDER BY e.created_at, e.id`);
+    await run(`DELETE FROM item_events WHERE item_id IN (SELECT id FROM alerts)`);
+    await run(`DROP TABLE alert_merge`);
+
+    await run(`DROP TABLE items`);
+    await run(`CREATE VIEW all_items AS
+      SELECT ${COMMON}, 'decision' AS kind, options_json, multi_select FROM decisions
+      UNION ALL
+      SELECT ${COMMON}, 'alert' AS kind, '[]' AS options_json, 0 AS multi_select FROM alerts
+      UNION ALL
+      SELECT ${COMMON}, 'update' AS kind, '[]' AS options_json, 0 AS multi_select FROM updates`);
+  },
+};
+
 export const vectorMigrationProvider: MigrationProvider = {
   async getMigrations() {
     return {
       "001_initial": migration001Initial,
       "002_flexible_answers": migration002FlexibleAnswers,
+      "003_split_tables": migration003SplitTables,
     };
   },
 };

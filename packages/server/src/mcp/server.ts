@@ -88,7 +88,8 @@ const SERVER_INSTRUCTIONS = `Vector is where you ask the person for decisions an
 - If you cannot continue without the answer, pass waitSeconds (up to 55). If the result says timedOut=true, call wait_for_decision with the itemId and keep waiting; do not record the decision again.
 - An answer of "held" means the person deferred it; stop waiting and do other work, or check back later with wait_for_decision.
 - Read the person's note in resolution.note and follow it word for word.
-- Use record_update for progress the person does not need to act on, and record_alert for problems that need attention.`;
+- Use record_update for progress the person does not need to act on, and record_alert for problems that need attention.
+- An alert is identified by its dedupeKey. Call record_alert again with the same key each time you check: send the latest title, summary, severity and bodyMd, and state "resolved" when it recovers. Each call adds an entry to the alert's timeline. A firing report reopens a resolved alert.`;
 
 const MCP_UI_VIEWS = [
   {
@@ -193,7 +194,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "record_alert",
     description:
-      "Record or update a P0-P2 alert. Deduplicates repeated firing occurrences by dedupeKey and transitions cleanly to resolved.",
+      "Record or update an alert. dedupeKey is the alert's identity: a repeat call with the same key updates that alert with the new data and adds a timeline entry. state 'resolved' resolves it; a later 'firing' report reopens it. Acknowledged and silenced alerts keep their status while they fire.",
     _meta: { ui: { resourceUri: MCP_UI_RESOURCES.item } },
     inputSchema: {
       type: "object",
@@ -308,7 +309,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "update_item",
     description:
-      "Update an item's status (e.g. resolve/acknowledge an alert, withdraw an obsolete decision, archive an update), links, or metadata.",
+      "Update an item's status (e.g. resolve/acknowledge an alert, withdraw an obsolete decision, archive an update), summary, bodyMd, links, or metadata. Alert changes add a timeline entry.",
     _meta: { ui: { resourceUri: MCP_UI_RESOURCES.item } },
     inputSchema: {
       type: "object",
@@ -396,7 +397,7 @@ const EVENT_CATALOG = [
   {
     name: "alert.updated",
     description:
-      "Emitted when an alert transitions status (acknowledged, silenced, resolved).",
+      "Emitted when an alert's status changes: acknowledged, silenced, resolved, or firing again. The payload has status and previousStatus.",
     deliveryModes: ["push", "poll", "webhook"],
     inputSchema: {
       type: "object",
@@ -1117,15 +1118,16 @@ export class VectorMcpServer {
 
       case "record_alert": {
         const input = RecordAlertInputSchema.parse(args);
-        const { item, deduplicated } = await this.store.recordAlert(input);
+        const { item, deduplicated, reopened } = await this.store.recordAlert(input);
         const payload = {
           item,
           itemId: item.id,
           status: item.status,
           occurrenceCount: item.occurrenceCount,
           deduplicated,
+          reopened,
           resourceUri: `vector://items/${item.id}`,
-          uiUrl: `${this.options.baseUrl}/items/${item.id}`,
+          uiUrl: `${this.options.baseUrl}/alerts/${item.id}`,
           eventTypes: ["alert.updated"],
         };
         return {

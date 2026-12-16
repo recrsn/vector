@@ -222,10 +222,52 @@ export interface ItemEvent {
   createdAt: string;
 }
 
+/** A field an alert timeline entry changed. */
+export type AlertChange = "title" | "summary" | "bodyMd" | "severity" | "links" | "metadata" | "status";
+
+/**
+ * One entry in an alert's timeline.
+ * - report: the source sent the alert again (record_alert).
+ * - edit: an agent changed its data (update_item) without a status change.
+ * - status: a person or agent acknowledged, silenced, resolved or reopened it.
+ */
+export interface AlertTimelineEntry {
+  id: string;
+  alertId: string;
+  kind: "report" | "edit" | "status";
+  actor: "source" | ResolvedVia;
+  /** The state the source reported. Reports only. */
+  state: "firing" | "resolved" | null;
+  /** The alert's status after this entry. */
+  status: AlertStatus;
+  previousStatus: AlertStatus | null;
+  severity: Severity;
+  /** Data as of this entry. Null on entries migrated from before timelines. */
+  title: string | null;
+  summary: string | null;
+  /** Set only when the details changed in this entry. */
+  bodyMd: string | null;
+  links: ItemLink[];
+  metadata: Metadata;
+  changes: AlertChange[];
+  note: string | null;
+  /**
+   * Reports folded into this entry. A report that brings no new title,
+   * summary, details, severity, links or status folds into the entry before
+   * it when that entry is also such a report.
+   */
+  repeats: number;
+  createdAt: string;
+  /** Time of the last folded report. */
+  lastAt: string;
+}
+
 export interface ItemDetail extends VectorItem {
   resolutions: Resolution[];
   events: ItemEvent[];
   latestResolution: Resolution | null;
+  /** Alerts only, oldest first. */
+  timeline?: AlertTimelineEntry[];
 }
 
 export interface McpEventRecord {

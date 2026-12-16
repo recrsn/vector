@@ -1,4 +1,7 @@
 import type {
+  AlertChange,
+  AlertStatus,
+  AlertTimelineEntry,
   DecisionOption,
   GetItemInput,
   ItemDetail,
@@ -22,9 +25,13 @@ import type {
 } from "@vector/shared";
 import type { Kysely } from "kysely";
 import type {
+  AlertRow,
+  AlertTimelineRow,
   Database,
+  DecisionRow,
   ItemEventRow,
   ItemRow,
+  UpdateRow,
   McpEventRow,
   McpSubscriptionRow,
   ResolutionRow,
@@ -45,6 +52,8 @@ export interface StoreChangeEvent {
   type: "item.created" | "item.updated" | "item.resolved";
   item: VectorItem;
   mcpEvent?: McpEventRecord;
+  /** A resolved alert started firing again. */
+  reopened?: boolean;
 }
 
 export type StoreListener = (event: StoreChangeEvent) => void;
@@ -114,6 +123,48 @@ function mapItem(row: ItemRow): VectorItem {
   };
 }
 
+function fromDecision(row: DecisionRow): VectorItem {
+  return mapItem({ ...row, kind: "decision" });
+}
+
+function fromAlert(row: AlertRow): VectorItem {
+  return mapItem({ ...row, kind: "alert", options_json: "[]", multi_select: 0 });
+}
+
+function fromUpdate(row: UpdateRow): VectorItem {
+  return mapItem({ ...row, kind: "update", options_json: "[]", multi_select: 0 });
+}
+
+function mapTimelineEntry(row: AlertTimelineRow): AlertTimelineEntry {
+  return {
+    id: row.id,
+    alertId: row.alert_id,
+    kind: row.kind,
+    actor: row.actor,
+    state: row.state,
+    status: row.status as AlertStatus,
+    previousStatus: (row.previous_status as AlertStatus | null) ?? null,
+    severity: row.severity,
+    title: row.title,
+    summary: row.summary,
+    bodyMd: row.body_md,
+    links: safeParseJson<ItemLink[]>(row.links_json, []),
+    metadata: safeParseJson<Metadata>(row.metadata_json, {}),
+    changes: safeParseJson<AlertChange[]>(row.changes_json, []),
+    note: row.note,
+    repeats: row.repeats,
+    createdAt: row.created_at,
+    lastAt: row.last_at,
+  };
+}
+
+/** A report with nothing a person would see as new. Metadata is not shown. */
+function plainReport(kind: AlertTimelineEntry["kind"], previousStatus: string | null, changes: AlertChange[]): boolean {
+  return kind === "report" && previousStatus !== null && changes.every((c) => c === "metadata");
+}
+
+const ALERT_STATUSES: AlertStatus[] = ["firing", "acknowledged", "silenced", "resolved"];
+
 function mapResolution(row: ResolutionRow): Resolution {
   return {
     id: row.id,
@@ -176,12 +227,6 @@ export function matchesEventFilter(
   if (filter.severity && event.payload.severity !== filter.severity) return false;
   return true;
 }
-
-const ACTIVE_STATUSES: Record<VectorItem["kind"], string[]> = {
-  decision: ["pending", "held"],
-  alert: ["firing", "acknowledged", "silenced"],
-  update: ["open"],
-};
 
 export class VectorStore {
   private readonly listeners = new Set<StoreListener>();
@@ -250,18 +295,85 @@ export class VectorStore {
     }
   }
 
-  private async findActiveByDedupeKey(
-    kind: VectorItem["kind"],
-    dedupeKey: string,
-  ): Promise<ItemRow | undefined> {
+  private async findActiveDecision(dedupeKey: string): Promise<DecisionRow | undefined> {
     return this.db
-      .selectFrom("items")
+      .selectFrom("decisions")
       .selectAll()
-      .where("kind", "=", kind)
       .where("dedupe_key", "=", dedupeKey)
-      .where("status", "in", ACTIVE_STATUSES[kind])
+      .where("status", "in", ["pending", "held"])
       .orderBy("updated_at", "desc")
       .executeTakeFirst();
+  }
+
+  private async findOpenUpdate(dedupeKey: string): Promise<UpdateRow | undefined> {
+    return this.db
+      .selectFrom("updates")
+      .selectAll()
+      .where("dedupe_key", "=", dedupeKey)
+      .where("status", "=", "open")
+      .orderBy("updated_at", "desc")
+      .executeTakeFirst();
+  }
+
+  /**
+   * Add one timeline entry that records the alert as it is now. A plain
+   * repeat report folds into the entry before it when that is one too.
+   */
+  private async appendTimeline(
+    row: AlertRow,
+    entry: {
+      kind: AlertTimelineEntry["kind"];
+      actor: AlertTimelineEntry["actor"];
+      state: AlertTimelineEntry["state"];
+      previousStatus: AlertStatus | null;
+      changes: AlertChange[];
+      note: string | null;
+      at: string;
+    },
+  ): Promise<void> {
+    if (plainReport(entry.kind, entry.previousStatus, entry.changes)) {
+      const last = await this.db
+        .selectFrom("alert_timeline_entries")
+        .selectAll()
+        .where("alert_id", "=", row.id)
+        .orderBy("seq", "desc")
+        .limit(1)
+        .executeTakeFirst();
+      if (
+        last &&
+        last.state === entry.state &&
+        plainReport(last.kind, last.previous_status, safeParseJson<AlertChange[]>(last.changes_json, []))
+      ) {
+        await this.db
+          .updateTable("alert_timeline_entries")
+          .set({ repeats: last.repeats + 1, last_at: entry.at, metadata_json: row.metadata_json })
+          .where("seq", "=", last.seq)
+          .execute();
+        return;
+      }
+    }
+    await this.db
+      .insertInto("alert_timeline_entries")
+      .values({
+        id: makeId("ate"),
+        alert_id: row.id,
+        kind: entry.kind,
+        actor: entry.actor,
+        state: entry.state,
+        status: row.status,
+        previous_status: entry.previousStatus,
+        severity: row.severity,
+        title: row.title,
+        summary: row.summary,
+        body_md: entry.changes.includes("bodyMd") || entry.previousStatus === null ? row.body_md : null,
+        links_json: row.links_json,
+        metadata_json: row.metadata_json,
+        changes_json: JSON.stringify(entry.changes),
+        note: entry.note,
+        created_at: entry.at,
+        last_at: entry.at,
+      })
+      .execute();
   }
 
   private async appendItemEvent(
@@ -309,7 +421,7 @@ export class VectorStore {
   ): Promise<{ item: VectorItem; deduplicated: boolean }> {
     const ts = nowIso();
     const existing = input.dedupeKey
-      ? await this.findActiveByDedupeKey("decision", input.dedupeKey)
+      ? await this.findActiveDecision(input.dedupeKey)
       : undefined;
 
     if (existing) {
@@ -318,7 +430,7 @@ export class VectorStore {
         ...(input.metadata ?? {}),
       };
       const updated = await this.db
-        .updateTable("items")
+        .updateTable("decisions")
         .set({
           title: input.title,
           summary: input.summary,
@@ -355,17 +467,16 @@ export class VectorStore {
         { revision: updated.revision },
       );
 
-      const item = mapItem(updated);
+      const item = fromDecision(updated);
       this.emit({ type: "item.updated", item });
       return { item, deduplicated: true };
     }
 
     const id = makeId("dec");
     const inserted = await this.db
-      .insertInto("items")
+      .insertInto("decisions")
       .values({
         id,
-        kind: "decision",
         category: input.category,
         status: "pending",
         severity: input.severity,
@@ -394,110 +505,140 @@ export class VectorStore {
       { category: input.category, severity: input.severity },
     );
 
-    const item = mapItem(inserted);
+    const item = fromDecision(inserted);
     this.emit({ type: "item.created", item });
     return { item, deduplicated: false };
   }
 
+  /**
+   * One alert per dedupe key. A repeat report updates it and adds a timeline
+   * entry; a firing report reopens a resolved alert.
+   */
   async recordAlert(
     input: RecordAlertInput,
-  ): Promise<{ item: VectorItem; deduplicated: boolean }> {
+  ): Promise<{ item: VectorItem; deduplicated: boolean; reopened: boolean }> {
     const ts = nowIso();
-    const existing = await this.findActiveByDedupeKey("alert", input.dedupeKey);
+    const existing = await this.db
+      .selectFrom("alerts")
+      .selectAll()
+      .where("dedupe_key", "=", input.dedupeKey)
+      .executeTakeFirst();
 
-    if (existing) {
-      const nextStatus: ItemStatus =
-        input.state === "resolved" ? "resolved" : (existing.status as ItemStatus);
-      const mergedMetadata = {
-        ...safeParseJson<Metadata>(existing.metadata_json, {}),
-        ...(input.metadata ?? {}),
-      };
-      const updated = await this.db
-        .updateTable("items")
-        .set({
+    if (!existing) {
+      const inserted = await this.db
+        .insertInto("alerts")
+        .values({
+          id: makeId("alt"),
+          category: input.category,
+          status: input.state,
+          severity: input.severity,
           title: input.title,
           summary: input.summary,
-          body_md: input.bodyMd ?? existing.body_md,
-          category: input.category,
-          severity: input.severity,
-          status: nextStatus,
-          source: input.source ?? existing.source,
-          links_json: input.links
-            ? JSON.stringify(input.links)
-            : existing.links_json,
-          metadata_json: JSON.stringify(mergedMetadata),
-          occurrence_count: existing.occurrence_count + 1,
-          revision: existing.revision + 1,
+          body_md: input.bodyMd ?? null,
+          dedupe_key: input.dedupeKey,
+          occurrence_count: 1,
+          revision: 1,
+          source: input.source ?? null,
+          links_json: JSON.stringify(input.links ?? []),
+          metadata_json: JSON.stringify(input.metadata ?? {}),
+          created_at: ts,
           updated_at: ts,
           last_seen_at: ts,
+          fired_at: ts,
+          resolved_at: input.state === "resolved" ? ts : null,
         })
-        .where("id", "=", existing.id)
+        .onConflict((oc) => oc.column("dedupe_key").doNothing())
         .returningAll()
-        .executeTakeFirstOrThrow();
+        .executeTakeFirst();
+      // Another call created this alert first: report into it instead.
+      if (!inserted) return this.recordAlert(input);
 
-      await this.appendItemEvent(
-        existing.id,
-        input.state === "resolved" ? "alert.resolved" : "alert.recurred",
-        input.state === "resolved"
-          ? "Alert resolved by source"
-          : `Alert recurred (occurrence #${updated.occurrence_count})`,
-        { state: input.state, occurrenceCount: updated.occurrence_count },
-      );
+      await this.appendTimeline(inserted, {
+        kind: "report",
+        actor: "source",
+        state: input.state,
+        previousStatus: null,
+        changes: [],
+        note: null,
+        at: ts,
+      });
 
-      const item = mapItem(updated);
-      let mcpEvent: McpEventRecord | undefined;
-      if (existing.status !== nextStatus) {
-        mcpEvent = await this.appendMcpEvent("alert.updated", item, {
-          itemId: item.id,
-          status: item.status,
-          severity: item.severity,
-          category: item.category,
-          source: item.source,
-          links: item.links,
-          metadata: item.metadata,
-          updatedAt: ts,
-        });
-      }
-      this.emit({ type: "item.updated", item, mcpEvent });
-      return { item, deduplicated: true };
+      const item = fromAlert(inserted);
+      this.emit({ type: "item.created", item });
+      return { item, deduplicated: false, reopened: false };
     }
 
-    const id = makeId("alt");
-    const inserted = await this.db
-      .insertInto("items")
-      .values({
-        id,
-        kind: "alert",
-        category: input.category,
-        status: input.state,
-        severity: input.severity,
+    const previous = existing.status as AlertStatus;
+    const reopened = input.state === "firing" && previous === "resolved";
+    const nextStatus: AlertStatus =
+      input.state === "resolved" ? "resolved" : reopened ? "firing" : previous;
+    const body = input.bodyMd ?? existing.body_md;
+    const links = input.links ? JSON.stringify(input.links) : existing.links_json;
+    const metadata = JSON.stringify({
+      ...safeParseJson<Metadata>(existing.metadata_json, {}),
+      ...(input.metadata ?? {}),
+    });
+
+    const changes: AlertChange[] = [];
+    if (input.title !== existing.title) changes.push("title");
+    if (input.summary !== existing.summary) changes.push("summary");
+    if (body !== existing.body_md) changes.push("bodyMd");
+    if (input.severity !== existing.severity) changes.push("severity");
+    if (links !== existing.links_json) changes.push("links");
+    if (metadata !== existing.metadata_json) changes.push("metadata");
+    if (nextStatus !== previous) changes.push("status");
+
+    const updated = await this.db
+      .updateTable("alerts")
+      .set({
         title: input.title,
         summary: input.summary,
-        body_md: input.bodyMd ?? null,
-        dedupe_key: input.dedupeKey,
-        occurrence_count: 1,
-        revision: 1,
-        source: input.source ?? null,
-        links_json: JSON.stringify(input.links ?? []),
-        options_json: "[]",
-        metadata_json: JSON.stringify(input.metadata ?? {}),
-        created_at: ts,
+        body_md: body,
+        category: input.category,
+        severity: input.severity,
+        status: nextStatus,
+        source: input.source ?? existing.source,
+        links_json: links,
+        metadata_json: metadata,
+        occurrence_count: existing.occurrence_count + 1,
+        revision: existing.revision + 1,
         updated_at: ts,
         last_seen_at: ts,
+        fired_at: reopened ? ts : existing.fired_at,
+        resolved_at:
+          nextStatus === "resolved" ? (previous === "resolved" ? existing.resolved_at : ts) : null,
       })
+      .where("id", "=", existing.id)
       .returningAll()
       .executeTakeFirstOrThrow();
 
-    await this.appendItemEvent(
-      id,
-      "alert.created",
-      `Alert recorded (${input.severity}, ${input.state})`,
-      { severity: input.severity, state: input.state },
-    );
+    await this.appendTimeline(updated, {
+      kind: "report",
+      actor: "source",
+      state: input.state,
+      previousStatus: previous,
+      changes,
+      note: null,
+      at: ts,
+    });
 
-    const item = mapItem(inserted);
-    this.emit({ type: "item.created", item });
-    return { item, deduplicated: false };
+    const item = fromAlert(updated);
+    let mcpEvent: McpEventRecord | undefined;
+    if (nextStatus !== previous) {
+      mcpEvent = await this.appendMcpEvent("alert.updated", item, {
+        itemId: item.id,
+        status: item.status,
+        previousStatus: previous,
+        severity: item.severity,
+        category: item.category,
+        source: item.source,
+        links: item.links,
+        metadata: item.metadata,
+        updatedAt: ts,
+      });
+    }
+    this.emit({ type: "item.updated", item, mcpEvent, reopened });
+    return { item, deduplicated: true, reopened };
   }
 
   async recordUpdate(
@@ -505,7 +646,7 @@ export class VectorStore {
   ): Promise<{ item: VectorItem; deduplicated: boolean }> {
     const ts = nowIso();
     const existing = input.dedupeKey
-      ? await this.findActiveByDedupeKey("update", input.dedupeKey)
+      ? await this.findOpenUpdate(input.dedupeKey)
       : undefined;
 
     if (existing) {
@@ -514,7 +655,7 @@ export class VectorStore {
         ...(input.metadata ?? {}),
       };
       const updated = await this.db
-        .updateTable("items")
+        .updateTable("updates")
         .set({
           title: input.title,
           summary: input.summary,
@@ -541,17 +682,16 @@ export class VectorStore {
         `Update refreshed (occurrence #${updated.occurrence_count})`,
       );
 
-      const item = mapItem(updated);
+      const item = fromUpdate(updated);
       this.emit({ type: "item.updated", item });
       return { item, deduplicated: true };
     }
 
     const id = makeId("upd");
     const inserted = await this.db
-      .insertInto("items")
+      .insertInto("updates")
       .values({
         id,
-        kind: "update",
         category: input.category,
         status: "open",
         severity: input.severity,
@@ -563,7 +703,6 @@ export class VectorStore {
         revision: 1,
         source: input.source ?? null,
         links_json: JSON.stringify(input.links ?? []),
-        options_json: "[]",
         metadata_json: JSON.stringify(input.metadata ?? {}),
         created_at: ts,
         updated_at: ts,
@@ -578,7 +717,7 @@ export class VectorStore {
       `Update recorded (${input.category})`,
     );
 
-    const item = mapItem(inserted);
+    const item = fromUpdate(inserted);
     this.emit({ type: "item.created", item });
     return { item, deduplicated: false };
   }
@@ -592,24 +731,28 @@ export class VectorStore {
     mcpEvent: McpEventRecord;
   }> {
     const existing = await this.db
-      .selectFrom("items")
+      .selectFrom("decisions")
       .selectAll()
       .where("id", "=", input.itemId)
       .executeTakeFirst();
 
     if (!existing) {
+      const other = await this.db
+        .selectFrom("all_items")
+        .select("kind")
+        .where("id", "=", input.itemId)
+        .executeTakeFirst();
+      if (other) {
+        throw new VectorError(
+          `Item ${input.itemId} is a ${other.kind}, not a decision`,
+          "INVALID_KIND",
+          400,
+        );
+      }
       throw new VectorError(
         `Decision not found: ${input.itemId}`,
         "NOT_FOUND",
         404,
-      );
-    }
-
-    if (existing.kind !== "decision") {
-      throw new VectorError(
-        `Item ${input.itemId} is a ${existing.kind}, not a decision`,
-        "INVALID_KIND",
-        400,
       );
     }
 
@@ -666,7 +809,7 @@ export class VectorStore {
     const nextStatus: ItemStatus = input.action;
 
     const updatedRow = await this.db
-      .updateTable("items")
+      .updateTable("decisions")
       .set({
         status: nextStatus,
         revision: existing.revision + 1,
@@ -708,7 +851,7 @@ export class VectorStore {
       },
     );
 
-    const item = mapItem(updatedRow);
+    const item = fromDecision(updatedRow);
     const resolution = mapResolution(resolutionRow);
     const mcpEvent = await this.appendMcpEvent("decision.resolved", item, {
       itemId: item.id,
@@ -734,15 +877,23 @@ export class VectorStore {
     input: UpdateItemInput,
     resolvedVia: ResolvedVia,
   ): Promise<{ item: VectorItem; mcpEvent?: McpEventRecord }> {
-    const existing = await this.db
-      .selectFrom("items")
-      .selectAll()
+    const found = await this.db
+      .selectFrom("all_items")
+      .select(["id", "kind"])
       .where("id", "=", input.itemId)
       .executeTakeFirst();
 
-    if (!existing) {
+    if (!found) {
       throw new VectorError(`Item not found: ${input.itemId}`, "NOT_FOUND", 404);
     }
+    if (found.kind === "alert") return this.updateAlert(input, resolvedVia);
+
+    const table = found.kind === "decision" ? "decisions" : "updates";
+    const existing = await this.db
+      .selectFrom(table)
+      .selectAll()
+      .where("id", "=", input.itemId)
+      .executeTakeFirstOrThrow();
 
     const ts = nowIso();
     const mergedMetadata = input.metadata
@@ -755,7 +906,7 @@ export class VectorStore {
     const nextStatus = input.status ?? (existing.status as ItemStatus);
 
     const updatedRow = await this.db
-      .updateTable("items")
+      .updateTable(table)
       .set({
         status: nextStatus,
         summary: input.summary ?? existing.summary,
@@ -772,13 +923,7 @@ export class VectorStore {
       .executeTakeFirstOrThrow();
 
     const statusChanged = existing.status !== nextStatus;
-    if (
-      statusChanged &&
-      (nextStatus === "acknowledged" ||
-        nextStatus === "resolved" ||
-        nextStatus === "silenced" ||
-        nextStatus === "archived")
-    ) {
+    if (statusChanged && nextStatus === "archived") {
       await this.db
         .insertInto("resolutions")
         .values({
@@ -799,19 +944,110 @@ export class VectorStore {
       statusChanged
         ? `Status changed from ${existing.status} to ${nextStatus} via ${resolvedVia}${input.note ? ` — "${input.note.trim()}"` : ""}`
         : `Item updated via ${resolvedVia}`,
-      { status: nextStatus, resolvedVia },
+      { status: nextStatus, resolvedVia, note: input.note?.trim() || null },
     );
 
-    const item = mapItem(updatedRow);
+    const item =
+      found.kind === "decision"
+        ? fromDecision(updatedRow as DecisionRow)
+        : fromUpdate(updatedRow as UpdateRow);
+    this.emit({ type: "item.updated", item });
+    return { item };
+  }
+
+  /** A person or agent changes an alert's status or data. */
+  private async updateAlert(
+    input: UpdateItemInput,
+    resolvedVia: ResolvedVia,
+  ): Promise<{ item: VectorItem; mcpEvent?: McpEventRecord }> {
+    const existing = await this.db
+      .selectFrom("alerts")
+      .selectAll()
+      .where("id", "=", input.itemId)
+      .executeTakeFirstOrThrow();
+
+    const previous = existing.status as AlertStatus;
+    const nextStatus = (input.status ?? previous) as AlertStatus;
+    if (!ALERT_STATUSES.includes(nextStatus)) {
+      throw new VectorError(
+        `An alert's status is one of ${ALERT_STATUSES.join(", ")}; got '${nextStatus}'`,
+        "INVALID_STATUS",
+        400,
+      );
+    }
+
+    const ts = nowIso();
+    const note = input.note?.trim() || null;
+    const summary = input.summary ?? existing.summary;
+    const body = input.bodyMd ?? existing.body_md;
+    const links = input.links ? JSON.stringify(input.links) : existing.links_json;
+    const metadata = input.metadata
+      ? JSON.stringify({ ...safeParseJson<Metadata>(existing.metadata_json, {}), ...input.metadata })
+      : existing.metadata_json;
+
+    const changes: AlertChange[] = [];
+    if (summary !== existing.summary) changes.push("summary");
+    if (body !== existing.body_md) changes.push("bodyMd");
+    if (links !== existing.links_json) changes.push("links");
+    if (metadata !== existing.metadata_json) changes.push("metadata");
+    const statusChanged = nextStatus !== previous;
+    if (statusChanged) changes.push("status");
+    const reopened = statusChanged && previous === "resolved" && nextStatus === "firing";
+
+    const updated = await this.db
+      .updateTable("alerts")
+      .set({
+        status: nextStatus,
+        summary,
+        body_md: body,
+        links_json: links,
+        metadata_json: metadata,
+        revision: existing.revision + 1,
+        updated_at: ts,
+        fired_at: reopened ? ts : existing.fired_at,
+        resolved_at:
+          nextStatus === "resolved" ? (previous === "resolved" ? existing.resolved_at : ts) : null,
+      })
+      .where("id", "=", existing.id)
+      .returningAll()
+      .executeTakeFirstOrThrow();
+
+    if (statusChanged && nextStatus !== "firing") {
+      await this.db
+        .insertInto("resolutions")
+        .values({
+          id: makeId("res"),
+          item_id: existing.id,
+          action: nextStatus,
+          note,
+          resolved_via: resolvedVia,
+          metadata_json: "{}",
+          created_at: ts,
+        })
+        .execute();
+    }
+
+    await this.appendTimeline(updated, {
+      kind: statusChanged ? "status" : "edit",
+      actor: resolvedVia,
+      state: null,
+      previousStatus: previous,
+      changes,
+      note,
+      at: ts,
+    });
+
+    const item = fromAlert(updated);
     let mcpEvent: McpEventRecord | undefined;
-    if (existing.kind === "alert" && statusChanged) {
+    if (statusChanged) {
       mcpEvent = await this.appendMcpEvent("alert.updated", item, {
         itemId: item.id,
         status: item.status,
+        previousStatus: previous,
         severity: item.severity,
         category: item.category,
         source: item.source,
-        note: input.note?.trim() || null,
+        note,
         resolvedVia,
         links: item.links,
         metadata: item.metadata,
@@ -819,12 +1055,12 @@ export class VectorStore {
       });
     }
 
-    this.emit({ type: "item.updated", item, mcpEvent });
+    this.emit({ type: "item.updated", item, mcpEvent, reopened });
     return { item, mcpEvent };
   }
 
   async getItem(input: GetItemInput): Promise<ItemDetail | null> {
-    let query = this.db.selectFrom("items").selectAll();
+    let query = this.db.selectFrom("all_items").selectAll();
     if (input.itemId) {
       query = query.where("id", "=", input.itemId);
     } else if (input.dedupeKey) {
@@ -838,7 +1074,7 @@ export class VectorStore {
     const row = await query.executeTakeFirst();
     if (!row) return null;
 
-    const [resolutionRows, eventRows] = await Promise.all([
+    const [resolutionRows, eventRows, timelineRows] = await Promise.all([
       this.db
         .selectFrom("resolutions")
         .selectAll()
@@ -851,6 +1087,14 @@ export class VectorStore {
         .where("item_id", "=", row.id)
         .orderBy("created_at", "desc")
         .execute(),
+      row.kind === "alert"
+        ? this.db
+            .selectFrom("alert_timeline_entries")
+            .selectAll()
+            .where("alert_id", "=", row.id)
+            .orderBy("seq", "asc")
+            .execute()
+        : Promise.resolve(null),
     ]);
 
     const resolutions = resolutionRows.map(mapResolution);
@@ -861,11 +1105,12 @@ export class VectorStore {
       resolutions,
       events,
       latestResolution: resolutions[0] ?? null,
+      ...(timelineRows ? { timeline: timelineRows.map(mapTimelineEntry) } : {}),
     };
   }
 
   async listItems(input: Partial<ListItemsInput> = {}): Promise<VectorItem[]> {
-    let query = this.db.selectFrom("items").selectAll();
+    let query = this.db.selectFrom("all_items").selectAll();
 
     if (input.kind) {
       query = query.where("kind", "=", input.kind);
@@ -910,7 +1155,7 @@ export class VectorStore {
   ): Promise<Array<Resolution & { itemTitle: string; itemKind: VectorItem["kind"]; itemCategory: string; itemSource: string | null; choices: string[] }>> {
     const rows = await this.db
       .selectFrom("resolutions")
-      .innerJoin("items", "items.id", "resolutions.item_id")
+      .innerJoin("all_items", "all_items.id", "resolutions.item_id")
       .select([
         "resolutions.id",
         "resolutions.item_id",
@@ -921,11 +1166,11 @@ export class VectorStore {
         "resolutions.resolved_via",
         "resolutions.metadata_json",
         "resolutions.created_at",
-        "items.title as item_title",
-        "items.kind as item_kind",
-        "items.category as item_category",
-        "items.source as item_source",
-        "items.options_json as item_options_json",
+        "all_items.title as item_title",
+        "all_items.kind as item_kind",
+        "all_items.category as item_category",
+        "all_items.source as item_source",
+        "all_items.options_json as item_options_json",
       ])
       .orderBy("resolutions.created_at", "desc")
       .limit(limit)
@@ -958,7 +1203,7 @@ export class VectorStore {
   ): Promise<StatsSummary> {
     const [items, resCount, latestEvent] = await Promise.all([
       this.db
-        .selectFrom("items")
+        .selectFrom("all_items")
         .select(["kind", "status", "category", "source"])
         .execute(),
       this.db

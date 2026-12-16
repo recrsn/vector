@@ -214,6 +214,61 @@ describe("VectorStore (Kysely + bun:sqlite)", () => {
     expect(events.events[0]?.payload.status).toBe("resolved");
   });
 
+  it("keeps one alert per key with a timeline, and reopens it when it fires again", async () => {
+    const base = {
+      title: "Disk 91% on db-3",
+      summary: "Free space is low",
+      category: "alert",
+      severity: "P2" as const,
+      state: "firing" as const,
+      dedupeKey: "disk:db-3",
+    };
+    const reopenedEvents: boolean[] = [];
+    store.onChange((c) => {
+      if (c.reopened) reopenedEvents.push(true);
+    });
+
+    const first = await store.recordAlert(base);
+    await store.recordAlert({ ...base, title: "Disk 96% on db-3", severity: "P1", bodyMd: "Grows 2% an hour." });
+    await store.updateItem({ itemId: first.item.id, status: "acknowledged", note: "Looking" }, "ui");
+    await store.recordAlert({ ...base, state: "resolved", summary: "Back to 70%" });
+    const again = await store.recordAlert({ ...base, summary: "Full again" });
+
+    expect(again.item.id).toBe(first.item.id);
+    expect(again.reopened).toBe(true);
+    expect(again.item.status).toBe("firing");
+    expect(reopenedEvents).toHaveLength(1);
+
+    const detail = await store.getItem({ itemId: first.item.id });
+    const timeline = detail?.timeline ?? [];
+    expect(timeline.map((e) => [e.kind, e.actor, e.status])).toEqual([
+      ["report", "source", "firing"],
+      ["report", "source", "firing"],
+      ["status", "ui", "acknowledged"],
+      ["report", "source", "resolved"],
+      ["report", "source", "firing"],
+    ]);
+    expect(timeline[1]?.changes).toEqual(["title", "bodyMd", "severity"]);
+    expect(timeline[1]?.bodyMd).toBe("Grows 2% an hour.");
+    expect(timeline[2]?.note).toBe("Looking");
+    expect(timeline[2]?.previousStatus).toBe("firing");
+    expect(timeline[4]?.summary).toBe("Full again");
+
+    // Repeats with nothing new (metadata is not shown) fold into one entry.
+    await store.recordAlert({ ...base, summary: "Full again", metadata: { used: 97 } });
+    await store.recordAlert({ ...base, summary: "Full again", metadata: { used: 98 } });
+    await store.recordAlert({ ...base, summary: "Full again", metadata: { used: 98 } });
+    const folded = (await store.getItem({ itemId: first.item.id }))?.timeline ?? [];
+    expect(folded).toHaveLength(6);
+    expect(folded[5]?.repeats).toBe(3);
+    expect(folded[5]?.metadata).toEqual({ used: 98 });
+    expect((await store.getItem({ itemId: first.item.id }))?.occurrenceCount).toBe(7);
+
+    await expect(
+      store.updateItem({ itemId: first.item.id, status: "archived" }, "ui"),
+    ).rejects.toBeInstanceOf(VectorError);
+  });
+
   it("waits for a decision until it is answered, times out, or is aborted", async () => {
     const { item } = await store.recordDecision({
       title: "Rotate signing key",

@@ -36,7 +36,7 @@ bun packages/server/src/index.ts --host 0.0.0.0 --port 4310
 | Tool | Purpose |
 | --- | --- |
 | `record_decision` | Record/upsert a pending decision (`category`, `severity`, `bodyMd`, `links`, `options`, `multiSelect`, `metadata`, `dedupeKey`). See [Decisions](#decisions). |
-| `record_alert` | Record/update P0–P2 alerts (`firing` / `resolved`), automatically deduplicated by `dedupeKey`. |
+| `record_alert` | Record or update an alert (`firing` / `resolved`). `dedupeKey` is the alert's identity: each call updates it with the new data and adds a timeline entry, and a firing report reopens a resolved alert. |
 | `record_update` | Record milestones and FYI updates without interrupting pending decisions. |
 | `get_item` | Fetch full details, links, metadata, timeline, and latest resolution. |
 | `list_items` | Filter items by `kind`, `category`, `status`, `severity`, `source`, or `search`. |
