@@ -1,5 +1,5 @@
 import type { VectorItem } from "@vector/shared";
-import { needsYou } from "./items.ts";
+import { needsYou } from "@vector/ui/lib/items.ts";
 
 /**
  * Opt-in desktop notifications for urgent items only (P0 and P1 that need

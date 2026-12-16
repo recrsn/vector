@@ -2,8 +2,8 @@ import type { ItemDetail, VectorItem } from "@vector/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { act, fetchActiveItems, fetchItemDetail, fetchLedger, type LedgerEntry } from "./api.ts";
 import { type Command, CommandMenu, ShortcutSheet } from "./components/Overlay.tsx";
-import type { ItemAction } from "./lib/actions.ts";
-import { byUrgency, needsYou, onHold } from "./lib/items.ts";
+import type { ItemAction } from "@vector/ui/lib/actions.ts";
+import { byUrgency, needsYou, onHold } from "@vector/ui/lib/items.ts";
 import {
   notificationsOn,
   notificationsSupported,

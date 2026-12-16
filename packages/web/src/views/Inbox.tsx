@@ -1,8 +1,8 @@
 import type { ItemDetail, VectorItem } from "@vector/shared";
 import { useState } from "react";
-import { ItemCard } from "../components/ItemCard.tsx";
-import type { ItemAction } from "../lib/actions.ts";
-import { priority } from "../lib/items.ts";
+import { ItemCard } from "@vector/ui/components/ItemCard.tsx";
+import type { ItemAction } from "@vector/ui/lib/actions.ts";
+import { priority } from "@vector/ui/lib/items.ts";
 
 const NEXT_UP_VISIBLE = 3;
 

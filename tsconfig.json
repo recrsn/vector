@@ -16,7 +16,9 @@
   "include": [
     "packages/shared/src/**/*",
     "packages/server/src/**/*",
-    "packages/web/src/**/*"
+    "packages/web/src/**/*",
+    "packages/ui/src/**/*",
+    "packages/mcp-ui/src/**/*"
   ],
   "exclude": [
     "node_modules",

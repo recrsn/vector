@@ -10,7 +10,7 @@
     "dev": "bun --watch packages/server/src/index.ts",
     "dev:demo": "bun --watch packages/server/src/index.ts --demo",
     "dev:web": "bun --cwd packages/web dev",
-    "build": "bun --cwd packages/web build && bun --cwd packages/web build:mcp-ui",
+    "build": "bun --cwd packages/web build && bun --cwd packages/mcp-ui build",
     "start": "bun packages/server/src/index.ts",
     "start:demo": "bun packages/server/src/index.ts --demo",
     "test": "bun test",

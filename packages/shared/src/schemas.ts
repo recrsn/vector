@@ -223,10 +223,12 @@ export interface McpEventRecord {
 export const MCP_EVENT_TYPES = ["decision.resolved", "alert.updated"] as const;
 export type McpEventType = (typeof MCP_EVENT_TYPES)[number];
 
+/** MCP Apps views. `item` renders any single item; `list` renders a list result. */
 export const MCP_UI_RESOURCES = {
-  decision: "ui://vector/decision",
-  inbox: "ui://vector/inbox",
+  item: "ui://vector/item",
+  list: "ui://vector/list",
 } as const;
+export type McpUiView = keyof typeof MCP_UI_RESOURCES;
 
 export const MCP_UI_MIME_TYPE = "text/html;profile=mcp-app" as const;
 

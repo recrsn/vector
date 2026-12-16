@@ -4,6 +4,7 @@ import {
   MCP_EVENT_TYPES,
   MCP_UI_MIME_TYPE,
   MCP_UI_RESOURCES,
+  type McpUiView,
   type McpEventRecord,
   type McpEventType,
   RecordAlertInputSchema,
@@ -84,6 +85,26 @@ const SERVER_INSTRUCTIONS = `Vector is where you ask the person for decisions an
 - Read the person's note in resolution.note and follow it word for word.
 - Use record_update for progress the person does not need to act on, and record_alert for problems that need attention.`;
 
+const MCP_UI_VIEWS = [
+  {
+    id: "item",
+    name: "Vector item",
+    description: "Inline card for one decision, alert or update, with its actions",
+  },
+  {
+    id: "list",
+    name: "Vector list",
+    description: "Inline list of items; items that need the person come first",
+  },
+] as const satisfies ReadonlyArray<{ id: McpUiView; name: string; description: string }>;
+
+// The views talk to the server only through the host bridge (tools/call),
+// so they need no network or external resource domains.
+const MCP_UI_RESOURCE_META = {
+  csp: { connectDomains: [], resourceDomains: [] },
+  prefersBorder: true,
+};
+
 const TOOL_DEFINITIONS = [
   {
     name: "record_decision",
@@ -91,7 +112,7 @@ const TOOL_DEFINITIONS = [
       "Record or update a pending decision requiring approval or selection. Supports arbitrary category (e.g. deploy, billing, ops, policy), links, custom options, and structured metadata. Pass waitSeconds (max 55) to block until the person answers; if the result has timedOut=true, call wait_for_decision to keep waiting.",
     _meta: {
       ui: {
-        resourceUri: MCP_UI_RESOURCES.decision,
+        resourceUri: MCP_UI_RESOURCES.item,
       },
     },
     inputSchema: {
@@ -159,6 +180,7 @@ const TOOL_DEFINITIONS = [
     name: "record_alert",
     description:
       "Record or update a P0-P2 alert. Deduplicates repeated firing occurrences by dedupeKey and transitions cleanly to resolved.",
+    _meta: { ui: { resourceUri: MCP_UI_RESOURCES.item } },
     inputSchema: {
       type: "object",
       required: ["title", "summary", "dedupeKey"],
@@ -187,6 +209,7 @@ const TOOL_DEFINITIONS = [
     name: "record_update",
     description:
       "Record a milestone, status update, or FYI notice in the chronological feed without interrupting pending decisions.",
+    _meta: { ui: { resourceUri: MCP_UI_RESOURCES.item } },
     inputSchema: {
       type: "object",
       required: ["title", "summary"],
@@ -216,7 +239,7 @@ const TOOL_DEFINITIONS = [
       "Block until the person answers a decision (approved, denied, held, custom option) or the agent withdraws it, for up to timeoutSeconds (max 55). Returns the item with latestResolution, including the person's note. If timedOut is true, call again to keep waiting. Works without MCP Events support.",
     _meta: {
       ui: {
-        resourceUri: MCP_UI_RESOURCES.decision,
+        resourceUri: MCP_UI_RESOURCES.item,
       },
     },
     inputSchema: {
@@ -234,7 +257,7 @@ const TOOL_DEFINITIONS = [
       "Fetch full details, metadata, timeline, and latest resolution for an item by itemId or dedupeKey.",
     _meta: {
       ui: {
-        resourceUri: MCP_UI_RESOURCES.decision,
+        resourceUri: MCP_UI_RESOURCES.item,
       },
     },
     inputSchema: {
@@ -251,7 +274,7 @@ const TOOL_DEFINITIONS = [
       "List decisions, alerts, or updates filtered by kind, category, status, severity, source, or search text.",
     _meta: {
       ui: {
-        resourceUri: MCP_UI_RESOURCES.inbox,
+        resourceUri: MCP_UI_RESOURCES.list,
       },
     },
     inputSchema: {
@@ -272,6 +295,7 @@ const TOOL_DEFINITIONS = [
     name: "update_item",
     description:
       "Update an item's status (e.g. resolve/acknowledge an alert, withdraw an obsolete decision, archive an update), links, or metadata.",
+    _meta: { ui: { resourceUri: MCP_UI_RESOURCES.item } },
     inputSchema: {
       type: "object",
       required: ["itemId"],
@@ -299,7 +323,7 @@ const TOOL_DEFINITIONS = [
       "Approve, deny, hold, or pick a custom option on a pending decision. Permissions for calling this tool are enforced client-side per agent.",
     _meta: {
       ui: {
-        resourceUri: MCP_UI_RESOURCES.decision,
+        resourceUri: MCP_UI_RESOURCES.item,
       },
     },
     inputSchema: {
@@ -843,28 +867,13 @@ export class VectorMcpServer {
               description: "Live list of all firing alerts",
               mimeType: "application/json",
             },
-            {
-              uri: MCP_UI_RESOURCES.decision,
-              name: "Vector Decision Card UI",
-              description: "Interactive MCP UI card for a Vector decision",
+            ...MCP_UI_VIEWS.map((view) => ({
+              uri: MCP_UI_RESOURCES[view.id],
+              name: view.name,
+              description: view.description,
               mimeType: MCP_UI_MIME_TYPE,
-              _meta: {
-                ui: {
-                  csp: { connectDomains: [], resourceDomains: [] },
-                },
-              },
-            },
-            {
-              uri: MCP_UI_RESOURCES.inbox,
-              name: "Vector Inbox UI",
-              description: "Interactive MCP UI inbox for decisions and alerts",
-              mimeType: MCP_UI_MIME_TYPE,
-              _meta: {
-                ui: {
-                  csp: { connectDomains: [], resourceDomains: [] },
-                },
-              },
-            },
+              _meta: { ui: MCP_UI_RESOURCE_META },
+            })),
           ],
         };
 
@@ -982,35 +991,15 @@ export class VectorMcpServer {
   ): Promise<unknown> {
     const uri = z.string().min(1).parse(params.uri);
 
-    if (uri === MCP_UI_RESOURCES.decision) {
+    const view = MCP_UI_VIEWS.find((v) => MCP_UI_RESOURCES[v.id] === uri);
+    if (view) {
       return {
         contents: [
           {
             uri,
             mimeType: MCP_UI_MIME_TYPE,
-            text: loadMcpUiHtml(this.options.mcpUiDir, "decision"),
-            _meta: {
-              ui: {
-                csp: { connectDomains: [], resourceDomains: [] },
-              },
-            },
-          },
-        ],
-      };
-    }
-
-    if (uri === MCP_UI_RESOURCES.inbox) {
-      return {
-        contents: [
-          {
-            uri,
-            mimeType: MCP_UI_MIME_TYPE,
-            text: loadMcpUiHtml(this.options.mcpUiDir, "inbox"),
-            _meta: {
-              ui: {
-                csp: { connectDomains: [], resourceDomains: [] },
-              },
-            },
+            text: loadMcpUiHtml(this.options.mcpUiDir, view.id),
+            _meta: { ui: MCP_UI_RESOURCE_META },
           },
         ],
       };
@@ -1101,7 +1090,7 @@ export class VectorMcpServer {
         return {
           content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
           structuredContent: payload,
-          _meta: { ui: { resourceUri: MCP_UI_RESOURCES.decision } },
+          _meta: { ui: { resourceUri: MCP_UI_RESOURCES.item } },
         };
       }
 
@@ -1121,6 +1110,7 @@ export class VectorMcpServer {
         return {
           content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
           structuredContent: payload,
+          _meta: { ui: { resourceUri: MCP_UI_RESOURCES.item } },
         };
       }
 
@@ -1138,6 +1128,7 @@ export class VectorMcpServer {
         return {
           content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
           structuredContent: payload,
+          _meta: { ui: { resourceUri: MCP_UI_RESOURCES.item } },
         };
       }
 
@@ -1150,7 +1141,7 @@ export class VectorMcpServer {
         return {
           content: [{ type: "text", text: JSON.stringify(item, null, 2) }],
           structuredContent: { item },
-          _meta: { ui: { resourceUri: MCP_UI_RESOURCES.decision } },
+          _meta: { ui: { resourceUri: MCP_UI_RESOURCES.item } },
         };
       }
 
@@ -1162,7 +1153,7 @@ export class VectorMcpServer {
             { type: "text", text: JSON.stringify({ items }, null, 2) },
           ],
           structuredContent: { items },
-          _meta: { ui: { resourceUri: MCP_UI_RESOURCES.inbox } },
+          _meta: { ui: { resourceUri: MCP_UI_RESOURCES.list } },
         };
       }
 
@@ -1172,6 +1163,7 @@ export class VectorMcpServer {
         return {
           content: [{ type: "text", text: JSON.stringify({ item }, null, 2) }],
           structuredContent: { item },
+          _meta: { ui: { resourceUri: MCP_UI_RESOURCES.item } },
         };
       }
 
@@ -1192,7 +1184,7 @@ export class VectorMcpServer {
         return {
           content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
           structuredContent: payload,
-          _meta: { ui: { resourceUri: MCP_UI_RESOURCES.decision } },
+          _meta: { ui: { resourceUri: MCP_UI_RESOURCES.item } },
         };
       }
 
@@ -1210,7 +1202,7 @@ export class VectorMcpServer {
         return {
           content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
           structuredContent: payload,
-          _meta: { ui: { resourceUri: MCP_UI_RESOURCES.decision } },
+          _meta: { ui: { resourceUri: MCP_UI_RESOURCES.item } },
         };
       }
 

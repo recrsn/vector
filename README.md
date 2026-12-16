@@ -49,10 +49,12 @@ bun packages/server/src/index.ts --host 0.0.0.0 --port 4310
 - `events/poll` — Cursor-based catch-up (`afterCursor`) backed by SQLite so disconnected agents never miss a decision.
 - Also supports standard MCP `resources/subscribe` on `vector://items/{id}`, `vector://decisions/pending`, and `vector://alerts/active`.
 
-### MCP UI (`io.modelcontextprotocol/ui` — SEP-1865)
-- `ui://vector/decision` (`text/html;profile=mcp-app`) — Interactive Decision Card bound via `_meta.ui.resourceUri` on `record_decision`, `get_item`, and `resolve_decision`.
-- `ui://vector/inbox` (`text/html;profile=mcp-app`) — Compact inline queue widget bound to `list_items`.
-- Self-contained single-file HTML bundles with zero external CDN dependencies.
+### MCP Apps (`io.modelcontextprotocol/ui`, spec 2026-01-26)
+Hosts that support MCP Apps (T3 Code, Claude, and others) show these views inline under the tool call:
+- `ui://vector/item`: one decision, alert or update, with its actions. Bound to every tool that returns an item.
+- `ui://vector/list`: the result of `list_items`. Items that need the person come first; any row opens into the full card.
+
+The views refresh from the server when they load, so a card in an old chat shows the current state. Actions go back through the host as `resolve_decision` or `update_item` calls. The views live in `packages/mcp-ui` and use the official `@modelcontextprotocol/ext-apps` SDK. Each view builds to one self-contained HTML file with no external requests. Hosts without MCP Apps get the same data as JSON text.
 
 ## Development & Tests
 

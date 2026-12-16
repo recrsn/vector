@@ -47,6 +47,15 @@ function resolveWebDir(): string | null {
   return candidates.find((c): c is string => Boolean(c && existsSync(join(c, "index.html")))) ?? null;
 }
 
+/** MCP Apps views: `mcp-ui/` inside the web assets (release layout), then the repo build. */
+function resolveMcpUiDir(webDir: string | undefined): string | undefined {
+  const candidates = [
+    webDir ? join(webDir, "mcp-ui") : null,
+    compiled ? null : resolve(import.meta.dir, "../../mcp-ui/dist"),
+  ];
+  return candidates.find((c): c is string => Boolean(c && existsSync(join(c, "item.html")))) ?? undefined;
+}
+
 async function serve() {
   const dbPath = values.demo && !process.env.VECTOR_DB_PATH ? ":memory:" : String(values.db);
   const staticDir = resolveWebDir() ?? undefined;
@@ -60,7 +69,7 @@ async function serve() {
     store,
     baseUrl,
     staticDir,
-    mcpUiDir: staticDir ? join(staticDir, "mcp-ui") : undefined,
+    mcpUiDir: resolveMcpUiDir(staticDir),
   });
 
   const server = Bun.serve({

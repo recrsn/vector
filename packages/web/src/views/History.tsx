@@ -1,5 +1,5 @@
 import type { LedgerEntry } from "../api.ts";
-import { clockTime, dayLabel, humanize } from "../lib/format.ts";
+import { clockTime, dayLabel, humanize } from "@vector/ui/lib/format.ts";
 
 function describeAction(entry: LedgerEntry): string {
   if (entry.action === "custom" && entry.optionId) return `Chose “${humanize(entry.optionId)}”`;

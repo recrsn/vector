@@ -1,9 +1,9 @@
 import type { VectorItem } from "@vector/shared";
 import { useState } from "react";
-import { Context } from "../components/Context.tsx";
-import type { ItemAction } from "../lib/actions.ts";
-import { actionsFor } from "../lib/actions.ts";
-import { timeAgo } from "../lib/format.ts";
+import { Context } from "@vector/ui/components/Context.tsx";
+import type { ItemAction } from "@vector/ui/lib/actions.ts";
+import { actionsFor } from "@vector/ui/lib/actions.ts";
+import { timeAgo } from "@vector/ui/lib/format.ts";
 
 interface UpdatesProps {
   updates: VectorItem[];

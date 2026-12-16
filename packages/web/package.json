@@ -5,13 +5,13 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
-    "build:mcp-ui": "bun run scripts/build-mcp-ui.ts"
+    "build": "vite build"
   },
   "dependencies": {
     "@vector/shared": "workspace:*",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "@vector/ui": "workspace:*"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.0.9",

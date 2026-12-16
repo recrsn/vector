@@ -75,20 +75,62 @@ describe("Vector Streamable HTTP MCP + Events + UI integration", () => {
       name: string;
       _meta?: { ui?: { resourceUri?: string } };
     }>;
-    const recordDec = tools.find((t) => t.name === "record_decision");
-    expect(recordDec?._meta?.ui?.resourceUri).toBe(MCP_UI_RESOURCES.decision);
+    const viewOf = (name: string) => tools.find((t) => t.name === name)?._meta?.ui?.resourceUri;
+    for (const name of [
+      "record_decision",
+      "record_alert",
+      "record_update",
+      "get_item",
+      "update_item",
+      "wait_for_decision",
+      "resolve_decision",
+    ]) {
+      expect(viewOf(name)).toBe(MCP_UI_RESOURCES.item);
+    }
+    expect(viewOf("list_items")).toBe(MCP_UI_RESOURCES.list);
 
-    const uiRes = await mcpCall(
-      "resources/read",
-      { uri: MCP_UI_RESOURCES.decision },
+    const listed = await mcpCall("resources/list", {}, sessionId);
+    const uris = ((listed.json.result?.resources ?? []) as Array<{ uri: string; mimeType: string }>)
+      .filter((r) => r.mimeType === MCP_UI_MIME_TYPE)
+      .map((r) => r.uri);
+    expect(uris.sort()).toEqual([MCP_UI_RESOURCES.item, MCP_UI_RESOURCES.list].sort());
+
+    for (const uri of uris) {
+      const uiRes = await mcpCall("resources/read", { uri }, sessionId);
+      const contents = (uiRes.json.result?.contents ?? []) as Array<{
+        uri: string;
+        mimeType: string;
+        text: string;
+        _meta?: { ui?: { csp?: unknown } };
+      }>;
+      expect(contents[0]?.uri).toBe(uri);
+      expect(contents[0]?.mimeType).toBe(MCP_UI_MIME_TYPE);
+      expect(contents[0]?.text).toContain("<!doctype html>");
+      expect(contents[0]?._meta?.ui?.csp).toBeTruthy();
+    }
+
+    const alert = await mcpCall(
+      "tools/call",
+      {
+        name: "record_alert",
+        arguments: { title: "Disk full", summary: "Node 3 at 98%", dedupeKey: "test:disk" },
+      },
       sessionId,
     );
-    const contents = (uiRes.json.result?.contents ?? []) as Array<{
-      mimeType: string;
-      text: string;
-    }>;
-    expect(contents[0]?.mimeType).toBe(MCP_UI_MIME_TYPE);
-    expect(contents[0]?.text).toContain("<!doctype html>");
+    const alertResult = alert.json.result as {
+      structuredContent?: { item?: { id: string } };
+      _meta?: { ui?: { resourceUri?: string } };
+    };
+    expect(alertResult.structuredContent?.item?.id).toBeTruthy();
+    expect(alertResult._meta?.ui?.resourceUri).toBe(MCP_UI_RESOURCES.item);
+
+    const list = await mcpCall("tools/call", { name: "list_items", arguments: {} }, sessionId);
+    const listResult = list.json.result as {
+      structuredContent?: { items?: unknown[] };
+      _meta?: { ui?: { resourceUri?: string } };
+    };
+    expect(listResult.structuredContent?.items?.length).toBe(1);
+    expect(listResult._meta?.ui?.resourceUri).toBe(MCP_UI_RESOURCES.list);
   });
 
   it("pushes decision.resolved over MCP SSE stream and supports cursor-based events/poll", async () => {

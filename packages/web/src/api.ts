@@ -1,5 +1,5 @@
 import type { ItemDetail, ItemKind, Resolution, VectorItem } from "@vector/shared";
-import type { ActionIntent } from "./lib/actions.ts";
+import type { ActionIntent } from "@vector/ui/lib/actions.ts";
 
 export interface LedgerEntry extends Resolution {
   itemTitle: string;
