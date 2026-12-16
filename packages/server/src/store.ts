@@ -18,6 +18,7 @@ import type {
   StatsSummary,
   UpdateItemInput,
   VectorItem,
+  WaitResult,
 } from "@vector/shared";
 import type { Kysely } from "kysely";
 import type {
@@ -185,6 +186,51 @@ export class VectorStore {
     return () => {
       this.listeners.delete(listener);
     };
+  }
+
+  /**
+   * Resolve as soon as a decision leaves "pending" (answered, held or
+   * withdrawn), or when the timeout or abort signal fires first.
+   */
+  async waitForDecision(
+    itemId: string,
+    timeoutMs: number,
+    signal?: AbortSignal,
+  ): Promise<WaitResult> {
+    // Subscribe before the first read, so an answer that lands during the
+    // read is not missed.
+    let finish: (answered: boolean) => void = () => {};
+    const settled = new Promise<boolean>((resolve) => {
+      const unsubscribe = this.onChange((change) => {
+        if (change.item.id === itemId && change.item.status !== "pending") finish(true);
+      });
+      const onAbort = () => finish(false);
+      const timer = setTimeout(() => finish(false), timeoutMs);
+      signal?.addEventListener("abort", onAbort, { once: true });
+      if (signal?.aborted) onAbort();
+      finish = (answered) => {
+        clearTimeout(timer);
+        unsubscribe();
+        signal?.removeEventListener("abort", onAbort);
+        resolve(answered);
+      };
+    });
+
+    const current = await this.getItem({ itemId });
+    if (!current || current.kind !== "decision") {
+      finish(false);
+      if (!current) throw new VectorError(`Item not found: ${itemId}`, "NOT_FOUND", 404);
+      throw new VectorError(`Item ${itemId} is not a decision`, "NOT_A_DECISION", 400);
+    }
+    if (current.status !== "pending") {
+      finish(true);
+      return { item: current, timedOut: false };
+    }
+
+    const answered = await settled;
+    const latest = await this.getItem({ itemId });
+    if (!latest) throw new VectorError(`Item not found: ${itemId}`, "NOT_FOUND", 404);
+    return { item: latest, timedOut: !answered && latest.status === "pending" };
   }
 
   private emit(event: StoreChangeEvent): void {

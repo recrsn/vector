@@ -146,4 +146,41 @@ describe("VectorStore (Kysely + bun:sqlite)", () => {
     expect(events.events).toHaveLength(1);
     expect(events.events[0]?.payload.status).toBe("resolved");
   });
+
+  it("waits for a decision until it is answered, times out, or is aborted", async () => {
+    const { item } = await store.recordDecision({
+      title: "Rotate signing key",
+      summary: "Rotate the webhook signing key today",
+      category: "security",
+      severity: "P1",
+    });
+
+    const timedOut = await store.waitForDecision(item.id, 30);
+    expect(timedOut.timedOut).toBe(true);
+    expect(timedOut.item.status).toBe("pending");
+
+    const controller = new AbortController();
+    const aborted = store.waitForDecision(item.id, 5_000, controller.signal);
+    controller.abort();
+    expect((await aborted).timedOut).toBe(true);
+
+    const waiting = store.waitForDecision(item.id, 5_000);
+    await store.resolveDecision(
+      { itemId: item.id, action: "approved", note: "Do it after 18:00" },
+      "ui",
+    );
+    const answered = await waiting;
+    expect(answered.timedOut).toBe(false);
+    expect(answered.item.status).toBe("approved");
+    expect(answered.item.latestResolution?.note).toBe("Do it after 18:00");
+
+    // Already answered: returns at once.
+    const again = await store.waitForDecision(item.id, 5_000);
+    expect(again.timedOut).toBe(false);
+  });
+
+  it("refuses to wait on items that are not decisions", async () => {
+    const { item } = await store.recordUpdate({ title: "Deployed", summary: "v2 is live", category: "update", severity: "info" });
+    await expect(store.waitForDecision(item.id, 10)).rejects.toBeInstanceOf(VectorError);
+  });
 });

@@ -7,6 +7,7 @@ import {
   RecordUpdateInputSchema,
   ResolveDecisionInputSchema,
   UpdateItemInputSchema,
+  WaitForDecisionInputSchema,
 } from "@vector/shared";
 import { z } from "zod";
 import { VectorMcpServer } from "./mcp/server.ts";
@@ -29,6 +30,18 @@ export function createVectorApp(options: VectorServerOptions) {
   });
 
   const uiClients = new Set<ReadableStreamDefaultController<Uint8Array>>();
+
+  // SSE comment lines keep idle streams open through proxies and timeouts.
+  const ping = encoder.encode(": ping\n\n");
+  const heartbeat = setInterval(() => {
+    for (const ctrl of uiClients) {
+      try {
+        ctrl.enqueue(ping);
+      } catch {
+        uiClients.delete(ctrl);
+      }
+    }
+  }, 25_000);
 
   const unsubscribeUi = store.onChange((change) => {
     const chunk = encoder.encode(
@@ -129,6 +142,18 @@ export function createVectorApp(options: VectorServerOptions) {
       throw new VectorError(`Invalid kind: ${String(kind)}`, "INVALID_KIND", 400);
     }
 
+    const waitMatch = path.match(/^\/api\/items\/([^/]+)\/wait$/);
+    if (waitMatch && req.method === "GET") {
+      const input = WaitForDecisionInputSchema.parse({
+        itemId: decodeURIComponent(waitMatch[1]!),
+        timeoutSeconds: url.searchParams.has("timeout")
+          ? Number.parseInt(url.searchParams.get("timeout")!, 10)
+          : undefined,
+      });
+      const res = await store.waitForDecision(input.itemId, input.timeoutSeconds * 1000, req.signal);
+      return Response.json(res);
+    }
+
     const resolveMatch = path.match(/^\/api\/items\/([^/]+)\/resolve$/);
     if (resolveMatch && req.method === "POST") {
       const itemId = decodeURIComponent(resolveMatch[1]!);
@@ -159,6 +184,21 @@ export function createVectorApp(options: VectorServerOptions) {
     return Response.json({ error: "Not found" }, { status: 404 });
   }
 
+  /** Hashed assets cache forever; the shell, manifest and worker always revalidate. */
+  function staticHeaders(path: string): HeadersInit {
+    if (path.startsWith("/assets/")) {
+      return { "cache-control": "public, max-age=31536000, immutable" };
+    }
+    if (path.endsWith(".webmanifest")) {
+      return { "content-type": "application/manifest+json", "cache-control": "no-cache" };
+    }
+    if (path === "/sw.js") {
+      return { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache" };
+    }
+    if (path.endsWith(".html")) return { "cache-control": "no-cache" };
+    return {};
+  }
+
   function serveStatic(url: URL): Response {
     if (!staticDir || !existsSync(staticDir)) {
       return new Response(
@@ -172,12 +212,12 @@ export function createVectorApp(options: VectorServerOptions) {
     const candidate = join(staticDir, safePath);
 
     if (existsSync(candidate) && !candidate.endsWith("/")) {
-      return new Response(Bun.file(candidate));
+      return new Response(Bun.file(candidate), { headers: staticHeaders(safePath) });
     }
 
     const indexPath = join(staticDir, "index.html");
     if (existsSync(indexPath)) {
-      return new Response(Bun.file(indexPath));
+      return new Response(Bun.file(indexPath), { headers: staticHeaders("/index.html") });
     }
 
     return new Response("Not Found", { status: 404 });
@@ -186,6 +226,7 @@ export function createVectorApp(options: VectorServerOptions) {
   return {
     mcp,
     close() {
+      clearInterval(heartbeat);
       unsubscribeUi();
       mcp.close();
       for (const ctrl of uiClients) {

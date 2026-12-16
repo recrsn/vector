@@ -71,3 +71,17 @@ vector service status    # or: vector service uninstall
 ```
 
 The service is a launchd agent (`local.vector.server`, logs in `~/Library/Logs/vector/`) on macOS and a systemd user unit (`vector.service`) on Linux. The database stays in `~/.local/state/vector/vector.db` across reinstalls.
+
+## Waiting for an answer
+
+Agents that cannot continue without a decision can block for it:
+
+- `record_decision` with `waitSeconds` (up to 55) records the decision and waits for the answer in the same call.
+- `wait_for_decision` with `itemId` keeps waiting. If the result has `timedOut: true`, call it again.
+- Over HTTP: `GET /api/items/<id>/wait?timeout=50`.
+
+The result carries the item and `resolution`, including the person's note. This works in any MCP client, including clients without MCP Events support.
+
+## Install as an app
+
+Open the web UI in Chrome, Edge or Safari and choose **Install** (or **Add to Dock** or **Add to Home Screen**). Vector then opens in its own window and starts while offline. To get a notification for urgent items (P0 and P1 that need you), open the command menu (⌘K) and choose **Notify me about urgent items**. Notifications fire while Vector is open, including in the background. There is no push server.

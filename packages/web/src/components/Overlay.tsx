@@ -33,7 +33,7 @@ function Sheet({
 export interface Command {
   id: string;
   label: string;
-  run: () => void;
+  run: () => void | Promise<void>;
 }
 
 export function CommandMenu({
@@ -51,7 +51,7 @@ export function CommandMenu({
   const execute = (cmd: Command | undefined) => {
     if (!cmd) return;
     onClose();
-    cmd.run();
+    void cmd.run();
   };
 
   return (

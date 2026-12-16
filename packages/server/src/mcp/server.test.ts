@@ -9,10 +9,11 @@ describe("Vector Streamable HTTP MCP + Events + UI integration", () => {
   let server: ReturnType<typeof Bun.serve>;
   let app: ReturnType<typeof createVectorApp>;
   let baseUrl: string;
+  let store: VectorStore;
 
   beforeEach(async () => {
     ctx = await createDatabase(":memory:");
-    const store = new VectorStore(ctx.db);
+    store = new VectorStore(ctx.db);
     server = Bun.serve({
       port: 0,
       hostname: "127.0.0.1",
@@ -222,5 +223,55 @@ describe("Vector Streamable HTTP MCP + Events + UI integration", () => {
     };
     expect(sc.resolution.resolvedVia).toBe("mcp");
     expect(sc.resolution.action).toBe("approved");
+  });
+
+  it("blocks record_decision until the person answers when waitSeconds is set", async () => {
+    const init = await mcpCall("initialize", {});
+    expect(init.json.result?.instructions).toBeString();
+
+    const call = mcpCall(
+      "tools/call",
+      {
+        name: "record_decision",
+        arguments: {
+          title: "Ship v2 to production",
+          summary: "All checks green",
+          category: "deploy",
+          dedupeKey: "ship-v2",
+          waitSeconds: 10,
+        },
+      },
+      init.sessionId,
+    );
+
+    // Answer from the web UI once the decision exists.
+    let itemId: string | undefined;
+    for (let i = 0; i < 50 && !itemId; i++) {
+      await Bun.sleep(10);
+      itemId = (await store.listItems({ kind: "decision", limit: 10 }))[0]?.id;
+    }
+    const res = await fetch(`${baseUrl}/api/items/${itemId}/resolve`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "denied", note: "Wait for the freeze to end" }),
+    });
+    expect(res.ok).toBe(true);
+
+    const sc = (await call).json.result?.structuredContent as {
+      status: string;
+      timedOut: boolean;
+      resolution: { note: string; resolvedVia: string };
+    };
+    expect(sc.status).toBe("denied");
+    expect(sc.timedOut).toBe(false);
+    expect(sc.resolution.note).toBe("Wait for the freeze to end");
+    expect(sc.resolution.resolvedVia).toBe("ui");
+
+    const again = await mcpCall(
+      "tools/call",
+      { name: "wait_for_decision", arguments: { itemId, timeoutSeconds: 1 } },
+      init.sessionId,
+    );
+    expect((again.json.result?.structuredContent as { timedOut: boolean }).timedOut).toBe(false);
   });
 });

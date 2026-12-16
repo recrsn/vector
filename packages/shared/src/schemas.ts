@@ -60,8 +60,24 @@ export const RecordDecisionInputSchema = z.object({
   options: z.array(DecisionOptionSchema).max(12).optional(),
   metadata: MetadataSchema.optional(),
   dedupeKey: z.string().min(1).max(240).optional(),
+  /** Block up to this many seconds for the person's answer. */
+  waitSeconds: z.number().int().min(0).max(55).optional(),
 });
 export type RecordDecisionInput = z.infer<typeof RecordDecisionInputSchema>;
+
+export const MAX_WAIT_SECONDS = 55;
+
+export const WaitForDecisionInputSchema = z.object({
+  itemId: z.string().min(1),
+  timeoutSeconds: z.number().int().min(1).max(MAX_WAIT_SECONDS).default(50),
+});
+export type WaitForDecisionInput = z.infer<typeof WaitForDecisionInputSchema>;
+
+export interface WaitResult {
+  item: ItemDetail;
+  /** True when the decision is still pending at the deadline. */
+  timedOut: boolean;
+}
 
 export const RecordAlertInputSchema = z.object({
   title: z.string().min(1).max(240),

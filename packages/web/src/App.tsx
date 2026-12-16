@@ -4,6 +4,14 @@ import { act, fetchActiveItems, fetchItemDetail, fetchLedger, type LedgerEntry }
 import { type Command, CommandMenu, ShortcutSheet } from "./components/Overlay.tsx";
 import type { ItemAction } from "./lib/actions.ts";
 import { byUrgency, needsYou, onHold } from "./lib/items.ts";
+import {
+  notificationsOn,
+  notificationsSupported,
+  notify,
+  shouldNotify,
+  turnOffNotifications,
+  turnOnNotifications,
+} from "./lib/notify.ts";
 import { type Done, Inbox } from "./views/Inbox.tsx";
 import { History } from "./views/History.tsx";
 import { Updates } from "./views/Updates.tsx";
@@ -69,6 +77,14 @@ export function App() {
   const [offline, setOffline] = useState(false);
   const [overlay, setOverlay] = useState<"commands" | "shortcuts" | null>(null);
   const [theme, setTheme] = useTheme();
+  const [notifyOn, setNotifyOn] = useState(notificationsOn);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(null), 6000);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
   const queue = useMemo(() => items.filter(needsYou).sort(byUrgency), [items]);
   const held = useMemo(() => items.filter(onHold).sort(byUrgency), [items]);
@@ -151,9 +167,18 @@ export function App() {
       // Brief blips are normal; only mention a lasting outage.
       offlineTimer = setTimeout(() => setOffline(true), 4000);
     };
-    for (const type of ["item.created", "item.updated", "item.resolved"]) {
+    for (const type of ["item.updated", "item.resolved"]) {
       es.addEventListener(type, onChange);
     }
+    es.addEventListener("item.created", (event) => {
+      onChange();
+      try {
+        const { item } = JSON.parse((event as MessageEvent<string>).data) as { item: VectorItem };
+        if (shouldNotify(item)) void notify(item);
+      } catch {
+        // A malformed event only skips the notification.
+      }
+    });
     return () => {
       clearTimeout(debounce);
       clearTimeout(offlineTimer);
@@ -273,6 +298,33 @@ export function App() {
       { id: "go-history", label: "Go to History", run: () => go("history") },
       { id: "shortcuts", label: "Show keyboard shortcuts", run: () => setOverlay("shortcuts") },
     ];
+    if (notificationsSupported()) {
+      list.push(
+        notifyOn
+          ? {
+              id: "notify-off",
+              label: "Turn off notifications",
+              run: () => {
+                turnOffNotifications();
+                setNotifyOn(false);
+                setNotice("Notifications are off.");
+              },
+            }
+          : {
+              id: "notify-on",
+              label: "Notify me about urgent items",
+              run: async () => {
+                const on = await turnOnNotifications();
+                setNotifyOn(on);
+                setNotice(
+                  on
+                    ? "You will get a notification for urgent items while Vector is open in the background."
+                    : "Notifications are blocked. Allow them for this site in your browser settings.",
+                );
+              },
+            },
+      );
+    }
     for (const t of ["system", "light", "dark"] as const) {
       if (t !== theme) {
         list.push({
@@ -286,7 +338,7 @@ export function App() {
       list.push({ id: `item-${item.id}`, label: item.title, run: () => openItem(item.id) });
     }
     return list;
-  }, [go, theme, setTheme, queue, held, updates, openItem]);
+  }, [go, theme, setTheme, notifyOn, queue, held, updates, openItem]);
 
   const tabs: Array<{ id: View; label: string; count?: number }> = [
     { id: "inbox", label: "Inbox", count: queue.length },
@@ -295,8 +347,8 @@ export function App() {
   ];
 
   return (
-    <div className="mx-auto min-h-screen max-w-[44rem] px-6 pb-24">
-      <header className="flex items-center gap-6 pt-8 pb-12">
+    <div className="mx-auto min-h-screen max-w-[44rem] px-[max(1.5rem,env(safe-area-inset-left))] pb-[max(6rem,env(safe-area-inset-bottom))]">
+      <header className="flex items-center gap-6 pt-[max(2rem,env(safe-area-inset-top))] pb-12">
         <span className="font-display text-lg font-semibold tracking-tight">vector</span>
         <nav aria-label="Main" className="flex items-center gap-1">
           {tabs.map((tab) => {
@@ -332,7 +384,23 @@ export function App() {
       </header>
 
       <main>
-        {!loaded ? null : view === "inbox" ? (
+        {notice && (
+          <p role="status" className="settle -mt-6 mb-8 text-sm text-muted">
+            {notice}
+          </p>
+        )}
+        {!loaded ? (
+          offline ? (
+            <div className="settle mt-16">
+              <h1 className="font-display text-[1.75rem] leading-tight font-semibold tracking-tight">
+                Vector is not reachable.
+              </h1>
+              <p className="mt-3 max-w-[52ch] text-ink-soft">
+                Check that the Vector service is running. This page reconnects on its own.
+              </p>
+            </div>
+          ) : null
+        ) : view === "inbox" ? (
           <Inbox
             queue={queue}
             held={held}

@@ -63,7 +63,13 @@ async function serve() {
     mcpUiDir: staticDir ? join(staticDir, "mcp-ui") : undefined,
   });
 
-  const server = Bun.serve({ hostname: host, port, fetch: (req) => app.fetch(req) });
+  const server = Bun.serve({
+    hostname: host,
+    port,
+    // Above the 55 s ask wait and the 25 s SSE heartbeat.
+    idleTimeout: 120,
+    fetch: (req) => app.fetch(req),
+  });
 
   console.log(`Vector running at ${baseUrl}`);
   console.log(`  Web UI:   ${baseUrl}/${staticDir ? "" : " (assets not found; run the build)"}`);

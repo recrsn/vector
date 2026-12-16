@@ -11,6 +11,7 @@ import {
   RecordUpdateInputSchema,
   ResolveDecisionInputSchema,
   UpdateItemInputSchema,
+  WaitForDecisionInputSchema,
 } from "@vector/shared";
 import { z } from "zod";
 import {
@@ -76,11 +77,18 @@ const PollParamsSchema = z.object({
     .optional(),
 });
 
+const SERVER_INSTRUCTIONS = `Vector is where you ask the person for decisions and report alerts and updates.
+- When you need a human decision, call record_decision with a short title, a one-line summary, and options if the answer is not approve/deny. Set a stable dedupeKey so retries do not create duplicates.
+- If you cannot continue without the answer, pass waitSeconds (up to 55). If the result says timedOut=true, call wait_for_decision with the itemId and keep waiting; do not record the decision again.
+- An answer of "held" means the person deferred it; stop waiting and do other work, or check back later with wait_for_decision.
+- Read the person's note in resolution.note and follow it word for word.
+- Use record_update for progress the person does not need to act on, and record_alert for problems that need attention.`;
+
 const TOOL_DEFINITIONS = [
   {
     name: "record_decision",
     description:
-      "Record or update a pending decision requiring approval or selection. Supports arbitrary category (e.g. deploy, billing, ops, policy), links, custom options, and structured metadata.",
+      "Record or update a pending decision requiring approval or selection. Supports arbitrary category (e.g. deploy, billing, ops, policy), links, custom options, and structured metadata. Pass waitSeconds (max 55) to block until the person answers; if the result has timedOut=true, call wait_for_decision to keep waiting.",
     _meta: {
       ui: {
         resourceUri: MCP_UI_RESOURCES.decision,
@@ -137,6 +145,13 @@ const TOOL_DEFINITIONS = [
           description:
             "Idempotency key; updates existing active decision if present",
         },
+        waitSeconds: {
+          type: "integer",
+          minimum: 0,
+          maximum: 55,
+          description:
+            "Block up to this many seconds for the answer. Use it when you cannot continue without the decision.",
+        },
       },
     },
   },
@@ -192,6 +207,24 @@ const TOOL_DEFINITIONS = [
         },
         metadata: { type: "object", additionalProperties: true },
         dedupeKey: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "wait_for_decision",
+    description:
+      "Block until the person answers a decision (approved, denied, held, custom option) or the agent withdraws it, for up to timeoutSeconds (max 55). Returns the item with latestResolution, including the person's note. If timedOut is true, call again to keep waiting. Works without MCP Events support.",
+    _meta: {
+      ui: {
+        resourceUri: MCP_UI_RESOURCES.decision,
+      },
+    },
+    inputSchema: {
+      type: "object",
+      required: ["itemId"],
+      properties: {
+        itemId: { type: "string" },
+        timeoutSeconds: { type: "integer", minimum: 1, maximum: 55, default: 50 },
       },
     },
   },
@@ -374,6 +407,7 @@ async function signWebhookPayload(
 export class VectorMcpServer {
   private readonly sessions = new Map<string, McpSession>();
   private readonly unsubscribeStore: () => void;
+  private readonly heartbeat: ReturnType<typeof setInterval>;
 
   constructor(
     private readonly store: VectorStore,
@@ -385,9 +419,23 @@ export class VectorMcpServer {
     this.unsubscribeStore = this.store.onChange((change) => {
       void this.handleStoreChange(change);
     });
+    // SSE comment lines keep idle streams open through proxies and timeouts.
+    const ping = new TextEncoder().encode(": ping\n\n");
+    this.heartbeat = setInterval(() => {
+      for (const session of this.sessions.values()) {
+        for (const ctrl of session.sseControllers) {
+          try {
+            ctrl.enqueue(ping);
+          } catch {
+            session.sseControllers.delete(ctrl);
+          }
+        }
+      }
+    }, 25_000);
   }
 
   close(): void {
+    clearInterval(this.heartbeat);
     this.unsubscribeStore();
     for (const session of this.sessions.values()) {
       for (const ctrl of session.sseControllers) {
@@ -646,7 +694,7 @@ export class VectorMcpServer {
     if (Array.isArray(body)) {
       const responses: JsonRpcResponse[] = [];
       for (const msg of body) {
-        const res = await this.dispatchMessage(msg as JsonRpcRequest, session);
+        const res = await this.dispatchMessage(msg as JsonRpcRequest, session, req.signal);
         if (res) responses.push(res);
       }
       if (responses.length === 0) {
@@ -660,7 +708,7 @@ export class VectorMcpServer {
       });
     }
 
-    const response = await this.dispatchMessage(body as JsonRpcRequest, session);
+    const response = await this.dispatchMessage(body as JsonRpcRequest, session, req.signal);
     if (!response) {
       return new Response(null, {
         status: 202,
@@ -676,6 +724,7 @@ export class VectorMcpServer {
   private async dispatchMessage(
     msg: JsonRpcRequest,
     session: McpSession,
+    signal?: AbortSignal,
   ): Promise<JsonRpcResponse | null> {
     if (!msg || typeof msg.method !== "string") {
       return {
@@ -692,6 +741,7 @@ export class VectorMcpServer {
         msg.method,
         msg.params ?? {},
         session,
+        signal,
       );
       if (isNotification) return null;
       return { jsonrpc: "2.0", id: msg.id ?? null, result };
@@ -734,6 +784,7 @@ export class VectorMcpServer {
     method: string,
     params: Record<string, unknown>,
     session: McpSession,
+    signal?: AbortSignal,
   ): Promise<unknown> {
     switch (method) {
       case "initialize": {
@@ -747,6 +798,7 @@ export class VectorMcpServer {
             name: "vector",
             version: "0.1.0",
           },
+          instructions: SERVER_INSTRUCTIONS,
           capabilities: {
             tools: { listChanged: false },
             resources: { subscribe: true, listChanged: false },
@@ -774,7 +826,7 @@ export class VectorMcpServer {
         return { tools: TOOL_DEFINITIONS };
 
       case "tools/call":
-        return this.handleToolCall(params);
+        return this.handleToolCall(params, signal);
 
       case "resources/list":
         return {
@@ -1020,20 +1072,28 @@ export class VectorMcpServer {
 
   private async handleToolCall(
     params: Record<string, unknown>,
+    signal?: AbortSignal,
   ): Promise<unknown> {
     const name = z.string().min(1).parse(params.name);
     const args = (params.arguments ?? {}) as Record<string, unknown>;
 
     switch (name) {
       case "record_decision": {
-        const input = RecordDecisionInputSchema.parse(args);
-        const { item, deduplicated } = await this.store.recordDecision(input);
+        const { waitSeconds, ...input } = RecordDecisionInputSchema.parse(args);
+        const recorded = await this.store.recordDecision(input);
+        const waited = waitSeconds
+          ? await this.store.waitForDecision(recorded.item.id, waitSeconds * 1000, signal)
+          : null;
+        const item = waited?.item ?? recorded.item;
         const payload = {
           item,
           itemId: item.id,
           status: item.status,
           revision: item.revision,
-          deduplicated,
+          deduplicated: recorded.deduplicated,
+          ...(waited
+            ? { timedOut: waited.timedOut, resolution: waited.item.latestResolution }
+            : {}),
           resourceUri: `vector://items/${item.id}`,
           uiUrl: `${this.options.baseUrl}/?item=${item.id}`,
           eventTypes: ["decision.resolved"],
@@ -1112,6 +1172,27 @@ export class VectorMcpServer {
         return {
           content: [{ type: "text", text: JSON.stringify({ item }, null, 2) }],
           structuredContent: { item },
+        };
+      }
+
+      case "wait_for_decision": {
+        const input = WaitForDecisionInputSchema.parse(args);
+        const { item, timedOut } = await this.store.waitForDecision(
+          input.itemId,
+          input.timeoutSeconds * 1000,
+          signal,
+        );
+        const payload = {
+          item,
+          itemId: item.id,
+          status: item.status,
+          timedOut,
+          resolution: item.latestResolution,
+        };
+        return {
+          content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
+          structuredContent: payload,
+          _meta: { ui: { resourceUri: MCP_UI_RESOURCES.decision } },
         };
       }
 
