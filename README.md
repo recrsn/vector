@@ -1,5 +1,73 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# vector
+# Vector
 
-Created in [T3 Code](https://t3.codes).
+Zero-LLM, agent-UI-first **Streamable HTTP MCP server + command-center web UI** built with **Bun**, **Kysely**, **SQLite (`bun:sqlite`)**, **React**, and **Tailwind CSS**.
+
+Vector replaces high-volume structured approvals, alerts, and status feeds with deterministic deduplication, human triage, an immutable audit ledger, **MCP Events (`io.modelcontextprotocol/events`, SEP-3415)**, and **MCP UI (`io.modelcontextprotocol/ui`, SEP-1865)**.
+
+## Quick Start
+
+```bash
+bun install
+bun run build
+bun run start
+```
+
+Or launch immediately with sample data (in-memory DB):
+
+```bash
+bun run start:demo
+```
+
+- **Web UI:** `http://127.0.0.1:4310/`
+- **Streamable HTTP MCP:** `http://127.0.0.1:4310/mcp`
+- **SQLite DB:** `~/.local/state/vector/vector.db` (override via `--db` or `VECTOR_DB_PATH`)
+
+To expose Vector to linked agents over Tailscale or LAN:
+
+```bash
+bun packages/server/src/index.ts --host 0.0.0.0 --port 4310
+```
+
+## MCP Capabilities
+
+### Tools
+| Tool | Purpose |
+| --- | --- |
+| `record_decision` | Record/upsert a pending decision (`category`, `severity`, `links`, `options`, `metadata`, `dedupeKey`). Deploys, migrations, billing ops, and policy gates are all decisions with category + metadata. |
+| `record_alert` | Record/update P0–P2 alerts (`firing` / `resolved`), automatically deduplicated by `dedupeKey`. |
+| `record_update` | Record milestones and FYI updates without interrupting pending decisions. |
+| `get_item` | Fetch full details, links, metadata, timeline, and latest resolution. |
+| `list_items` | Filter items by `kind`, `category`, `status`, `severity`, `source`, or `search`. |
+| `update_item` | Update status (`acknowledged`, `resolved`, `silenced`, `withdrawn`, `archived`), `links`, or `metadata`. |
+| `resolve_decision` | Approve, deny, hold, or pick a custom option on a pending decision. Gate access client-side per agent. |
+
+### MCP Events (`io.modelcontextprotocol/events` — SEP-3415)
+- `events/list` — Catalogs `decision.resolved` and `alert.updated`.
+- `events/subscribe` / `events/unsubscribe` — Supports `push` (SSE on `GET /mcp`), `poll`, and signed HMAC-SHA256 `webhook`.
+- `events/poll` — Cursor-based catch-up (`afterCursor`) backed by SQLite so disconnected agents never miss a decision.
+- Also supports standard MCP `resources/subscribe` on `vector://items/{id}`, `vector://decisions/pending`, and `vector://alerts/active`.
+
+### MCP UI (`io.modelcontextprotocol/ui` — SEP-1865)
+- `ui://vector/decision` (`text/html;profile=mcp-app`) — Interactive Decision Card bound via `_meta.ui.resourceUri` on `record_decision`, `get_item`, and `resolve_decision`.
+- `ui://vector/inbox` (`text/html;profile=mcp-app`) — Compact inline queue widget bound to `list_items`.
+- Self-contained single-file HTML bundles with zero external CDN dependencies.
+
+## Development & Tests
+
+```bash
+bun test
+bun run typecheck
+```
+
+## Run as a background service
+
+```bash
+bun run package          # dist/vector (single binary) + dist/web
+                         # cross-compile: bun run package --target=bun-linux-x64
+bun run install:service  # installs to ~/.local/share/vector, links ~/.local/bin/vector, starts the service
+vector service status    # or: vector service uninstall
+```
+
+The service is a launchd agent (`local.vector.server`, logs in `~/Library/Logs/vector/`) on macOS and a systemd user unit (`vector.service`) on Linux. The database stays in `~/.local/state/vector/vector.db` across reinstalls.

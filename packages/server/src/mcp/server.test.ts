@@ -1,0 +1,226 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { MCP_UI_MIME_TYPE, MCP_UI_RESOURCES } from "@vector/shared";
+import { createDatabase, type DbContext } from "../db/client.ts";
+import { createVectorApp } from "../http.ts";
+import { VectorStore } from "../store.ts";
+
+describe("Vector Streamable HTTP MCP + Events + UI integration", () => {
+  let ctx: DbContext;
+  let server: ReturnType<typeof Bun.serve>;
+  let app: ReturnType<typeof createVectorApp>;
+  let baseUrl: string;
+
+  beforeEach(async () => {
+    ctx = await createDatabase(":memory:");
+    const store = new VectorStore(ctx.db);
+    server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch(req) {
+        return app.fetch(req);
+      },
+    });
+    baseUrl = `http://127.0.0.1:${server.port}`;
+    app = createVectorApp({ store, baseUrl });
+  });
+
+  afterEach(async () => {
+    app.close();
+    server.stop(true);
+    await ctx.close();
+  });
+
+  async function mcpCall(
+    method: string,
+    params: Record<string, unknown> = {},
+    sessionId?: string,
+  ) {
+    const res = await fetch(`${baseUrl}/mcp`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...(sessionId ? { "mcp-session-id": sessionId } : {}),
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method,
+        params,
+      }),
+    });
+    const json = (await res.json()) as {
+      result?: Record<string, unknown>;
+      error?: { code: number; message: string };
+    };
+    return {
+      sessionId: res.headers.get("mcp-session-id")!,
+      json,
+    };
+  }
+
+  it("advertises MCP Events and MCP UI capabilities and serves ui:// resources", async () => {
+    const { sessionId, json } = await mcpCall("initialize", {
+      protocolVersion: "2026-07-28",
+    });
+    expect(sessionId).toBeTruthy();
+
+    const caps = (json.result?.capabilities ?? {}) as Record<string, unknown>;
+    const extensions = (caps.extensions ?? {}) as Record<string, unknown>;
+    expect(extensions["io.modelcontextprotocol/events"]).toBeTruthy();
+    expect(extensions["io.modelcontextprotocol/ui"]).toBeTruthy();
+
+    const toolsRes = await mcpCall("tools/list", {}, sessionId);
+    const tools = (toolsRes.json.result?.tools ?? []) as Array<{
+      name: string;
+      _meta?: { ui?: { resourceUri?: string } };
+    }>;
+    const recordDec = tools.find((t) => t.name === "record_decision");
+    expect(recordDec?._meta?.ui?.resourceUri).toBe(MCP_UI_RESOURCES.decision);
+
+    const uiRes = await mcpCall(
+      "resources/read",
+      { uri: MCP_UI_RESOURCES.decision },
+      sessionId,
+    );
+    const contents = (uiRes.json.result?.contents ?? []) as Array<{
+      mimeType: string;
+      text: string;
+    }>;
+    expect(contents[0]?.mimeType).toBe(MCP_UI_MIME_TYPE);
+    expect(contents[0]?.text).toContain("<!doctype html>");
+  });
+
+  it("pushes decision.resolved over MCP SSE stream and supports cursor-based events/poll", async () => {
+    const init = await mcpCall("initialize", {});
+    const sessionId = init.sessionId;
+
+    // Record a decision via MCP tool
+    const created = await mcpCall(
+      "tools/call",
+      {
+        name: "record_decision",
+        arguments: {
+          title: "Approve production rollout",
+          summary: "Enable feature flag for 100% of EU traffic",
+          category: "deploy",
+          severity: "P1",
+          source: "release-manager",
+          metadata: { region: "eu", percentage: 100 },
+        },
+      },
+      sessionId,
+    );
+    const structured = created.json.result?.structuredContent as {
+      itemId: string;
+    };
+    expect(structured.itemId).toBeTruthy();
+
+    // Subscribe to decision.resolved in push mode
+    const subRes = await mcpCall(
+      "events/subscribe",
+      {
+        eventType: "decision.resolved",
+        deliveryMode: "push",
+        filter: { itemId: structured.itemId },
+      },
+      sessionId,
+    );
+    const subId = subRes.json.result?.subscriptionId as string;
+    expect(subId).toBeTruthy();
+
+    // Open SSE stream on GET /mcp
+    const sseController = new AbortController();
+    const sseRes = await fetch(`${baseUrl}/mcp`, {
+      method: "GET",
+      headers: { "mcp-session-id": sessionId },
+      signal: sseController.signal,
+    });
+    expect(sseRes.status).toBe(200);
+    const reader = sseRes.body!.getReader();
+    const decoder = new TextDecoder();
+
+    // Read initial ": connected" comment
+    await reader.read();
+
+    // Resolve via Web UI REST endpoint
+    const resolveRes = await fetch(
+      `${baseUrl}/api/items/${structured.itemId}/resolve`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          action: "approved",
+          note: "Ship it",
+        }),
+      },
+    );
+    expect(resolveRes.status).toBe(200);
+
+    // Receive live push notification on SSE stream
+    const { value } = await reader.read();
+    const chunkText = decoder.decode(value);
+    expect(chunkText).toContain("notifications/events/occurred");
+    expect(chunkText).toContain("decision.resolved");
+    expect(chunkText).toContain("Ship it");
+    sseController.abort();
+
+    // Also verify cursor-based events/poll from cursor 0
+    const polled = await mcpCall(
+      "events/poll",
+      {
+        eventType: "decision.resolved",
+        afterCursor: 0,
+        filter: { itemId: structured.itemId },
+      },
+      sessionId,
+    );
+    const events = (polled.json.result?.events ?? []) as Array<{
+      cursor: number;
+      payload: { action: string; note: string; resolvedVia: string };
+    }>;
+    expect(events).toHaveLength(1);
+    expect(events[0]?.payload.action).toBe("approved");
+    expect(events[0]?.payload.resolvedVia).toBe("ui");
+  });
+
+  it("allows resolving via MCP resolve_decision tool and records resolvedVia=mcp", async () => {
+    const init = await mcpCall("initialize", {});
+    const sessionId = init.sessionId;
+
+    const created = await mcpCall(
+      "tools/call",
+      {
+        name: "record_decision",
+        arguments: {
+          title: "Increase worker quota",
+          summary: "Scale max replicas from 10 to 20",
+          category: "infra",
+          severity: "P2",
+        },
+      },
+      sessionId,
+    );
+    const { itemId } = created.json.result?.structuredContent as {
+      itemId: string;
+    };
+
+    const resolved = await mcpCall(
+      "tools/call",
+      {
+        name: "resolve_decision",
+        arguments: {
+          itemId,
+          action: "approved",
+          note: "Auto-approved per policy",
+          expectedRevision: 1,
+        },
+      },
+      sessionId,
+    );
+    const sc = resolved.json.result?.structuredContent as {
+      resolution: { resolvedVia: string; action: string };
+    };
+    expect(sc.resolution.resolvedVia).toBe("mcp");
+    expect(sc.resolution.action).toBe("approved");
+  });
+});

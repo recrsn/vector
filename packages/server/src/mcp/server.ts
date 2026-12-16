@@ -1,0 +1,1140 @@
+import {
+  GetItemInputSchema,
+  ListItemsInputSchema,
+  MCP_EVENT_TYPES,
+  MCP_UI_MIME_TYPE,
+  MCP_UI_RESOURCES,
+  type McpEventRecord,
+  type McpEventType,
+  RecordAlertInputSchema,
+  RecordDecisionInputSchema,
+  RecordUpdateInputSchema,
+  ResolveDecisionInputSchema,
+  UpdateItemInputSchema,
+} from "@vector/shared";
+import { z } from "zod";
+import {
+  matchesEventFilter,
+  type StoreChangeEvent,
+  type SubscriptionFilter,
+  VectorError,
+  type VectorStore,
+} from "../store.ts";
+import { loadMcpUiHtml } from "./ui-loader.ts";
+
+interface JsonRpcRequest {
+  jsonrpc: "2.0";
+  id?: string | number | null;
+  method: string;
+  params?: Record<string, unknown>;
+}
+
+interface JsonRpcResponse {
+  jsonrpc: "2.0";
+  id: string | number | null;
+  result?: unknown;
+  error?: { code: number; message: string; data?: unknown };
+}
+
+interface McpSession {
+  id: string;
+  createdAt: number;
+  resourceSubscriptions: Set<string>;
+  sseControllers: Set<ReadableStreamDefaultController<Uint8Array>>;
+}
+
+const SubscribeParamsSchema = z.object({
+  eventType: z.enum(MCP_EVENT_TYPES),
+  deliveryMode: z.enum(["push", "poll", "webhook"]).default("push"),
+  filter: z
+    .object({
+      itemId: z.string().optional(),
+      source: z.string().optional(),
+      category: z.string().optional(),
+      action: z.string().optional(),
+      severity: z.string().optional(),
+    })
+    .optional(),
+  webhookUrl: z.string().url().optional(),
+  webhookSecret: z.string().min(8).max(256).optional(),
+  afterCursor: z.number().int().min(0).optional(),
+});
+
+const PollParamsSchema = z.object({
+  subscriptionId: z.string().optional(),
+  eventType: z.enum(MCP_EVENT_TYPES).optional(),
+  afterCursor: z.number().int().min(0).optional(),
+  limit: z.number().int().min(1).max(200).default(50),
+  filter: z
+    .object({
+      itemId: z.string().optional(),
+      source: z.string().optional(),
+      category: z.string().optional(),
+      action: z.string().optional(),
+      severity: z.string().optional(),
+    })
+    .optional(),
+});
+
+const TOOL_DEFINITIONS = [
+  {
+    name: "record_decision",
+    description:
+      "Record or update a pending decision requiring approval or selection. Supports arbitrary category (e.g. deploy, billing, ops, policy), links, custom options, and structured metadata.",
+    _meta: {
+      ui: {
+        resourceUri: MCP_UI_RESOURCES.decision,
+      },
+    },
+    inputSchema: {
+      type: "object",
+      required: ["title", "summary"],
+      properties: {
+        title: { type: "string", description: "Concise decision title" },
+        summary: { type: "string", description: "One-line scope and impact" },
+        bodyMd: { type: "string", description: "Optional markdown details" },
+        category: {
+          type: "string",
+          description: "Category tag (e.g. deploy, infra, billing, policy)",
+        },
+        severity: { type: "string", enum: ["P0", "P1", "P2", "info"] },
+        source: {
+          type: "string",
+          description: "Originating workstream, agent, or system label",
+        },
+        links: {
+          type: "array",
+          items: {
+            type: "object",
+            required: ["label", "url"],
+            properties: {
+              label: { type: "string" },
+              url: { type: "string" },
+            },
+          },
+        },
+        options: {
+          type: "array",
+          description:
+            "Optional custom choices instead of default Approve/Deny/Hold",
+          items: {
+            type: "object",
+            required: ["id", "label"],
+            properties: {
+              id: { type: "string" },
+              label: { type: "string" },
+              style: { type: "string", enum: ["primary", "danger", "neutral"] },
+            },
+          },
+        },
+        metadata: {
+          type: "object",
+          additionalProperties: true,
+          description: "Arbitrary domain-specific structured metadata",
+        },
+        dedupeKey: {
+          type: "string",
+          description:
+            "Idempotency key; updates existing active decision if present",
+        },
+      },
+    },
+  },
+  {
+    name: "record_alert",
+    description:
+      "Record or update a P0-P2 alert. Deduplicates repeated firing occurrences by dedupeKey and transitions cleanly to resolved.",
+    inputSchema: {
+      type: "object",
+      required: ["title", "summary", "dedupeKey"],
+      properties: {
+        title: { type: "string" },
+        summary: { type: "string" },
+        bodyMd: { type: "string" },
+        category: { type: "string" },
+        severity: { type: "string", enum: ["P0", "P1", "P2", "info"] },
+        state: { type: "string", enum: ["firing", "resolved"] },
+        source: { type: "string" },
+        links: {
+          type: "array",
+          items: {
+            type: "object",
+            required: ["label", "url"],
+            properties: { label: { type: "string" }, url: { type: "string" } },
+          },
+        },
+        metadata: { type: "object", additionalProperties: true },
+        dedupeKey: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "record_update",
+    description:
+      "Record a milestone, status update, or FYI notice in the chronological feed without interrupting pending decisions.",
+    inputSchema: {
+      type: "object",
+      required: ["title", "summary"],
+      properties: {
+        title: { type: "string" },
+        summary: { type: "string" },
+        bodyMd: { type: "string" },
+        category: { type: "string" },
+        severity: { type: "string", enum: ["P0", "P1", "P2", "info"] },
+        source: { type: "string" },
+        links: {
+          type: "array",
+          items: {
+            type: "object",
+            required: ["label", "url"],
+            properties: { label: { type: "string" }, url: { type: "string" } },
+          },
+        },
+        metadata: { type: "object", additionalProperties: true },
+        dedupeKey: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "get_item",
+    description:
+      "Fetch full details, metadata, timeline, and latest resolution for an item by itemId or dedupeKey.",
+    _meta: {
+      ui: {
+        resourceUri: MCP_UI_RESOURCES.decision,
+      },
+    },
+    inputSchema: {
+      type: "object",
+      properties: {
+        itemId: { type: "string" },
+        dedupeKey: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "list_items",
+    description:
+      "List decisions, alerts, or updates filtered by kind, category, status, severity, source, or search text.",
+    _meta: {
+      ui: {
+        resourceUri: MCP_UI_RESOURCES.inbox,
+      },
+    },
+    inputSchema: {
+      type: "object",
+      properties: {
+        kind: { type: "string", enum: ["decision", "alert", "update"] },
+        category: { type: "string" },
+        status: { type: "string" },
+        severity: { type: "string", enum: ["P0", "P1", "P2", "info"] },
+        source: { type: "string" },
+        search: { type: "string" },
+        since: { type: "string" },
+        limit: { type: "integer", minimum: 1, maximum: 200 },
+      },
+    },
+  },
+  {
+    name: "update_item",
+    description:
+      "Update an item's status (e.g. resolve/acknowledge an alert, withdraw an obsolete decision, archive an update), links, or metadata.",
+    inputSchema: {
+      type: "object",
+      required: ["itemId"],
+      properties: {
+        itemId: { type: "string" },
+        status: { type: "string" },
+        summary: { type: "string" },
+        bodyMd: { type: "string" },
+        links: {
+          type: "array",
+          items: {
+            type: "object",
+            required: ["label", "url"],
+            properties: { label: { type: "string" }, url: { type: "string" } },
+          },
+        },
+        metadata: { type: "object", additionalProperties: true },
+        note: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "resolve_decision",
+    description:
+      "Approve, deny, hold, or pick a custom option on a pending decision. Permissions for calling this tool are enforced client-side per agent.",
+    _meta: {
+      ui: {
+        resourceUri: MCP_UI_RESOURCES.decision,
+      },
+    },
+    inputSchema: {
+      type: "object",
+      required: ["itemId", "action"],
+      properties: {
+        itemId: { type: "string" },
+        action: { type: "string", enum: ["approved", "denied", "held", "custom"] },
+        optionId: { type: "string" },
+        note: { type: "string" },
+        expectedRevision: { type: "integer", minimum: 1 },
+        metadata: { type: "object", additionalProperties: true },
+      },
+    },
+  },
+];
+
+const EVENT_CATALOG = [
+  {
+    name: "decision.resolved",
+    description:
+      "Emitted when a pending decision is approved, denied, held, or resolved via custom option.",
+    deliveryModes: ["push", "poll", "webhook"],
+    inputSchema: {
+      type: "object",
+      properties: {
+        itemId: { type: "string" },
+        category: { type: "string" },
+        source: { type: "string" },
+        action: { type: "string", enum: ["approved", "denied", "held", "custom"] },
+      },
+    },
+    payloadSchema: {
+      type: "object",
+      properties: {
+        itemId: { type: "string" },
+        category: { type: "string" },
+        action: { type: "string" },
+        optionId: { type: ["string", "null"] },
+        note: { type: ["string", "null"] },
+        resolvedVia: { type: "string", enum: ["ui", "mcp"] },
+        source: { type: ["string", "null"] },
+        links: { type: "array" },
+        metadata: { type: "object" },
+        decidedAt: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "alert.updated",
+    description:
+      "Emitted when an alert transitions status (acknowledged, silenced, resolved).",
+    deliveryModes: ["push", "poll", "webhook"],
+    inputSchema: {
+      type: "object",
+      properties: {
+        itemId: { type: "string" },
+        source: { type: "string" },
+        severity: { type: "string", enum: ["P0", "P1", "P2", "info"] },
+      },
+    },
+    payloadSchema: {
+      type: "object",
+      properties: {
+        itemId: { type: "string" },
+        status: { type: "string" },
+        severity: { type: "string" },
+        category: { type: "string" },
+        source: { type: ["string", "null"] },
+        note: { type: ["string", "null"] },
+        updatedAt: { type: "string" },
+      },
+    },
+  },
+];
+
+const encoder = new TextEncoder();
+
+function formatSseMessage(data: unknown, eventName?: string, id?: string): Uint8Array {
+  const lines: string[] = [];
+  if (id) lines.push(`id: ${id}`);
+  if (eventName) lines.push(`event: ${eventName}`);
+  lines.push(`data: ${JSON.stringify(data)}`);
+  lines.push("", "");
+  return encoder.encode(lines.join("\n"));
+}
+
+async function signWebhookPayload(
+  secret: string,
+  body: string,
+): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, encoder.encode(body));
+  return Array.from(new Uint8Array(sig))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+export class VectorMcpServer {
+  private readonly sessions = new Map<string, McpSession>();
+  private readonly unsubscribeStore: () => void;
+
+  constructor(
+    private readonly store: VectorStore,
+    private readonly options: {
+      baseUrl: string;
+      mcpUiDir?: string;
+    },
+  ) {
+    this.unsubscribeStore = this.store.onChange((change) => {
+      void this.handleStoreChange(change);
+    });
+  }
+
+  close(): void {
+    this.unsubscribeStore();
+    for (const session of this.sessions.values()) {
+      for (const ctrl of session.sseControllers) {
+        try {
+          ctrl.close();
+        } catch {
+          // ignore
+        }
+      }
+    }
+    this.sessions.clear();
+  }
+
+  getActiveSessionCount(): number {
+    return this.sessions.size;
+  }
+
+  async getActiveSubscriberCount(): Promise<number> {
+    const subs = await this.store.listSubscriptions();
+    let resourceSubs = 0;
+    for (const s of this.sessions.values()) {
+      resourceSubs += s.resourceSubscriptions.size;
+    }
+    return subs.length + resourceSubs;
+  }
+
+  private getOrCreateSession(sessionId?: string | null): McpSession {
+    if (sessionId) {
+      const existing = this.sessions.get(sessionId);
+      if (existing) return existing;
+    }
+    const id = sessionId || `mcp_${crypto.randomUUID().replace(/-/g, "")}`;
+    const session: McpSession = {
+      id,
+      createdAt: Date.now(),
+      resourceSubscriptions: new Set(),
+      sseControllers: new Set(),
+    };
+    this.sessions.set(id, session);
+    return session;
+  }
+
+  private sendNotificationToSession(
+    session: McpSession,
+    method: string,
+    params: Record<string, unknown>,
+    cursor?: number,
+  ): void {
+    const payload = {
+      jsonrpc: "2.0",
+      method,
+      params,
+    };
+    const chunk = formatSseMessage(
+      payload,
+      "message",
+      cursor !== undefined ? String(cursor) : undefined,
+    );
+    for (const ctrl of session.sseControllers) {
+      try {
+        ctrl.enqueue(chunk);
+      } catch {
+        session.sseControllers.delete(ctrl);
+      }
+    }
+  }
+
+  private async handleStoreChange(change: StoreChangeEvent): Promise<void> {
+    const itemUri = `vector://items/${change.item.id}`;
+    const collectionUri =
+      change.item.kind === "decision"
+        ? "vector://decisions/pending"
+        : change.item.kind === "alert"
+          ? "vector://alerts/active"
+          : null;
+
+    // 1. Resource subscription notifications (standard MCP)
+    for (const session of this.sessions.values()) {
+      if (session.resourceSubscriptions.has(itemUri)) {
+        this.sendNotificationToSession(
+          session,
+          "notifications/resources/updated",
+          { uri: itemUri },
+        );
+      }
+      if (collectionUri && session.resourceSubscriptions.has(collectionUri)) {
+        this.sendNotificationToSession(
+          session,
+          "notifications/resources/updated",
+          { uri: collectionUri },
+        );
+      }
+    }
+
+    // 2. MCP Events (SEP-3415) push + webhook delivery
+    if (!change.mcpEvent) return;
+    await this.dispatchMcpEvent(change.mcpEvent);
+  }
+
+  private async dispatchMcpEvent(event: McpEventRecord): Promise<void> {
+    const subs = await this.store.listSubscriptions(event.eventType);
+    for (const sub of subs) {
+      if (!matchesEventFilter(event, sub.filter)) continue;
+
+      if (sub.deliveryMode === "push" && sub.sessionId) {
+        const session = this.sessions.get(sub.sessionId);
+        if (session && session.sseControllers.size > 0) {
+          this.sendNotificationToSession(
+            session,
+            "notifications/events/occurred",
+            {
+              subscriptionId: sub.id,
+              eventType: event.eventType,
+              cursor: event.cursor,
+              createdAt: event.createdAt,
+              payload: event.payload,
+            },
+            event.cursor,
+          );
+          await this.store.updateSubscriptionCursor(sub.id, event.cursor);
+        }
+      } else if (sub.deliveryMode === "webhook" && sub.webhookUrl) {
+        const body = JSON.stringify({
+          subscriptionId: sub.id,
+          eventType: event.eventType,
+          cursor: event.cursor,
+          createdAt: event.createdAt,
+          payload: event.payload,
+        });
+        const headers: Record<string, string> = {
+          "content-type": "application/json",
+          "x-vector-event": event.eventType,
+          "x-vector-cursor": String(event.cursor),
+        };
+        if (sub.webhookSecret) {
+          headers["x-vector-signature-256"] =
+            `sha256=${await signWebhookPayload(sub.webhookSecret, body)}`;
+        }
+        try {
+          const res = await fetch(sub.webhookUrl, {
+            method: "POST",
+            headers,
+            body,
+            signal: AbortSignal.timeout(5000),
+          });
+          if (res.ok) {
+            await this.store.updateSubscriptionCursor(sub.id, event.cursor);
+          }
+        } catch {
+          // Webhook delivery is best-effort; cursor remains persisted for poll catch-up
+        }
+      }
+    }
+  }
+
+  async handleHttpRequest(req: Request): Promise<Response> {
+    const sessionHeader = req.headers.get("mcp-session-id");
+
+    if (req.method === "DELETE") {
+      if (sessionHeader) {
+        const session = this.sessions.get(sessionHeader);
+        if (session) {
+          for (const ctrl of session.sseControllers) {
+            try {
+              ctrl.close();
+            } catch {
+              // ignore
+            }
+          }
+          this.sessions.delete(sessionHeader);
+        }
+      }
+      return new Response(null, { status: 204 });
+    }
+
+    if (req.method === "GET") {
+      const session = this.getOrCreateSession(sessionHeader);
+      const lastEventId = req.headers.get("last-event-id");
+      const resumeCursor = lastEventId ? Number.parseInt(lastEventId, 10) : NaN;
+
+      let activeController: ReadableStreamDefaultController<Uint8Array> | null =
+        null;
+
+      const stream = new ReadableStream<Uint8Array>({
+        start: async (controller) => {
+          activeController = controller;
+          session.sseControllers.add(controller);
+          controller.enqueue(encoder.encode(": connected\n\n"));
+
+          // Replay missed push events if client sent Last-Event-ID
+          if (!Number.isNaN(resumeCursor) && resumeCursor >= 0) {
+            const subs = (await this.store.listSubscriptions()).filter(
+              (s) => s.sessionId === session.id && s.deliveryMode === "push",
+            );
+            for (const sub of subs) {
+              const { events } = await this.store.pollMcpEvents({
+                eventType: sub.eventType,
+                afterCursor: resumeCursor,
+                filter: sub.filter,
+              });
+              for (const ev of events) {
+                this.sendNotificationToSession(
+                  session,
+                  "notifications/events/occurred",
+                  {
+                    subscriptionId: sub.id,
+                    eventType: ev.eventType,
+                    cursor: ev.cursor,
+                    createdAt: ev.createdAt,
+                    payload: ev.payload,
+                  },
+                  ev.cursor,
+                );
+              }
+            }
+          }
+        },
+        cancel: () => {
+          if (activeController) {
+            session.sseControllers.delete(activeController);
+          }
+        },
+      });
+
+      return new Response(stream, {
+        status: 200,
+        headers: {
+          "content-type": "text/event-stream; charset=utf-8",
+          "cache-control": "no-cache, no-transform",
+          connection: "keep-alive",
+          "mcp-session-id": session.id,
+        },
+      });
+    }
+
+    if (req.method !== "POST") {
+      return new Response("Method Not Allowed", { status: 405 });
+    }
+
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
+      return Response.json(
+        {
+          jsonrpc: "2.0",
+          id: null,
+          error: { code: -32700, message: "Parse error: invalid JSON" },
+        },
+        { status: 400 },
+      );
+    }
+
+    const session = this.getOrCreateSession(sessionHeader);
+
+    if (Array.isArray(body)) {
+      const responses: JsonRpcResponse[] = [];
+      for (const msg of body) {
+        const res = await this.dispatchMessage(msg as JsonRpcRequest, session);
+        if (res) responses.push(res);
+      }
+      if (responses.length === 0) {
+        return new Response(null, {
+          status: 202,
+          headers: { "mcp-session-id": session.id },
+        });
+      }
+      return Response.json(responses, {
+        headers: { "mcp-session-id": session.id },
+      });
+    }
+
+    const response = await this.dispatchMessage(body as JsonRpcRequest, session);
+    if (!response) {
+      return new Response(null, {
+        status: 202,
+        headers: { "mcp-session-id": session.id },
+      });
+    }
+
+    return Response.json(response, {
+      headers: { "mcp-session-id": session.id },
+    });
+  }
+
+  private async dispatchMessage(
+    msg: JsonRpcRequest,
+    session: McpSession,
+  ): Promise<JsonRpcResponse | null> {
+    if (!msg || typeof msg.method !== "string") {
+      return {
+        jsonrpc: "2.0",
+        id: msg?.id ?? null,
+        error: { code: -32600, message: "Invalid Request" },
+      };
+    }
+
+    const isNotification = msg.id === undefined;
+
+    try {
+      const result = await this.handleMethod(
+        msg.method,
+        msg.params ?? {},
+        session,
+      );
+      if (isNotification) return null;
+      return { jsonrpc: "2.0", id: msg.id ?? null, result };
+    } catch (err) {
+      if (isNotification) return null;
+      if (err instanceof VectorError) {
+        return {
+          jsonrpc: "2.0",
+          id: msg.id ?? null,
+          error: {
+            code: -32000,
+            message: err.message,
+            data: { code: err.code },
+          },
+        };
+      }
+      if (err instanceof z.ZodError) {
+        return {
+          jsonrpc: "2.0",
+          id: msg.id ?? null,
+          error: {
+            code: -32602,
+            message: "Invalid params",
+            data: err.flatten(),
+          },
+        };
+      }
+      return {
+        jsonrpc: "2.0",
+        id: msg.id ?? null,
+        error: {
+          code: -32603,
+          message: err instanceof Error ? err.message : "Internal error",
+        },
+      };
+    }
+  }
+
+  private async handleMethod(
+    method: string,
+    params: Record<string, unknown>,
+    session: McpSession,
+  ): Promise<unknown> {
+    switch (method) {
+      case "initialize": {
+        const requestedVersion =
+          typeof params.protocolVersion === "string"
+            ? params.protocolVersion
+            : "2026-07-28";
+        return {
+          protocolVersion: requestedVersion,
+          serverInfo: {
+            name: "vector",
+            version: "0.1.0",
+          },
+          capabilities: {
+            tools: { listChanged: false },
+            resources: { subscribe: true, listChanged: false },
+            logging: {},
+            extensions: {
+              "io.modelcontextprotocol/events": {
+                deliveryModes: ["push", "poll", "webhook"],
+              },
+              "io.modelcontextprotocol/ui": {
+                mimeTypes: [MCP_UI_MIME_TYPE],
+              },
+            },
+          },
+        };
+      }
+
+      case "notifications/initialized":
+      case "notifications/cancelled":
+        return {};
+
+      case "ping":
+        return {};
+
+      case "tools/list":
+        return { tools: TOOL_DEFINITIONS };
+
+      case "tools/call":
+        return this.handleToolCall(params);
+
+      case "resources/list":
+        return {
+          resources: [
+            {
+              uri: "vector://decisions/pending",
+              name: "Pending Decisions",
+              description: "Live list of all pending and held decisions",
+              mimeType: "application/json",
+            },
+            {
+              uri: "vector://alerts/active",
+              name: "Active Alerts",
+              description: "Live list of all firing alerts",
+              mimeType: "application/json",
+            },
+            {
+              uri: MCP_UI_RESOURCES.decision,
+              name: "Vector Decision Card UI",
+              description: "Interactive MCP UI card for a Vector decision",
+              mimeType: MCP_UI_MIME_TYPE,
+              _meta: {
+                ui: {
+                  csp: { connectDomains: [], resourceDomains: [] },
+                },
+              },
+            },
+            {
+              uri: MCP_UI_RESOURCES.inbox,
+              name: "Vector Inbox UI",
+              description: "Interactive MCP UI inbox for decisions and alerts",
+              mimeType: MCP_UI_MIME_TYPE,
+              _meta: {
+                ui: {
+                  csp: { connectDomains: [], resourceDomains: [] },
+                },
+              },
+            },
+          ],
+        };
+
+      case "resources/templates/list":
+        return {
+          resourceTemplates: [
+            {
+              uriTemplate: "vector://items/{id}",
+              name: "Vector Item",
+              description: "Full JSON details and resolution for any Vector item",
+              mimeType: "application/json",
+            },
+          ],
+        };
+
+      case "resources/read":
+        return this.handleResourceRead(params);
+
+      case "resources/subscribe": {
+        const uri = z.string().min(1).parse(params.uri);
+        session.resourceSubscriptions.add(uri);
+        return {};
+      }
+
+      case "resources/unsubscribe": {
+        const uri = z.string().min(1).parse(params.uri);
+        session.resourceSubscriptions.delete(uri);
+        return {};
+      }
+
+      // SEP-3415: io.modelcontextprotocol/events
+      case "events/list":
+        return { events: EVENT_CATALOG };
+
+      case "events/subscribe": {
+        const parsed = SubscribeParamsSchema.parse(params);
+        if (parsed.deliveryMode === "webhook" && !parsed.webhookUrl) {
+          throw new VectorError(
+            "webhookUrl is required when deliveryMode is 'webhook'",
+            "INVALID_WEBHOOK",
+            400,
+          );
+        }
+        const sub = await this.store.createSubscription({
+          eventType: parsed.eventType,
+          deliveryMode: parsed.deliveryMode,
+          filter: parsed.filter as SubscriptionFilter | undefined,
+          webhookUrl: parsed.webhookUrl,
+          webhookSecret: parsed.webhookSecret,
+          sessionId: parsed.deliveryMode === "push" ? session.id : undefined,
+          afterCursor: parsed.afterCursor,
+        });
+        return {
+          subscriptionId: sub.id,
+          eventType: sub.eventType,
+          deliveryMode: sub.deliveryMode,
+          lastCursor: sub.lastCursor,
+        };
+      }
+
+      case "events/unsubscribe": {
+        const subscriptionId = z.string().min(1).parse(params.subscriptionId);
+        const removed = await this.store.deleteSubscription(subscriptionId);
+        return { subscriptionId, unsubscribed: removed };
+      }
+
+      case "events/poll": {
+        const parsed = PollParamsSchema.parse(params);
+        let eventType: McpEventType | undefined = parsed.eventType;
+        let filter: SubscriptionFilter | undefined = parsed.filter;
+        let afterCursor = parsed.afterCursor ?? 0;
+
+        if (parsed.subscriptionId) {
+          const sub = await this.store.getSubscription(parsed.subscriptionId);
+          if (!sub) {
+            throw new VectorError(
+              `Subscription not found: ${parsed.subscriptionId}`,
+              "NOT_FOUND",
+              404,
+            );
+          }
+          eventType = sub.eventType;
+          filter = sub.filter;
+          afterCursor = parsed.afterCursor ?? sub.lastCursor;
+        }
+
+        const { events, nextCursor } = await this.store.pollMcpEvents({
+          eventType,
+          afterCursor,
+          limit: parsed.limit,
+          filter,
+        });
+
+        if (parsed.subscriptionId && nextCursor > afterCursor) {
+          await this.store.updateSubscriptionCursor(
+            parsed.subscriptionId,
+            nextCursor,
+          );
+        }
+
+        return {
+          events,
+          nextCursor,
+          hasMore: events.length >= parsed.limit,
+        };
+      }
+
+      default:
+        throw new VectorError(`Method not found: ${method}`, "METHOD_NOT_FOUND", 404);
+    }
+  }
+
+  private async handleResourceRead(
+    params: Record<string, unknown>,
+  ): Promise<unknown> {
+    const uri = z.string().min(1).parse(params.uri);
+
+    if (uri === MCP_UI_RESOURCES.decision) {
+      return {
+        contents: [
+          {
+            uri,
+            mimeType: MCP_UI_MIME_TYPE,
+            text: loadMcpUiHtml(this.options.mcpUiDir, "decision"),
+            _meta: {
+              ui: {
+                csp: { connectDomains: [], resourceDomains: [] },
+              },
+            },
+          },
+        ],
+      };
+    }
+
+    if (uri === MCP_UI_RESOURCES.inbox) {
+      return {
+        contents: [
+          {
+            uri,
+            mimeType: MCP_UI_MIME_TYPE,
+            text: loadMcpUiHtml(this.options.mcpUiDir, "inbox"),
+            _meta: {
+              ui: {
+                csp: { connectDomains: [], resourceDomains: [] },
+              },
+            },
+          },
+        ],
+      };
+    }
+
+    if (uri === "vector://decisions/pending") {
+      const items = await this.store.listItems({
+        kind: "decision",
+        status: "pending",
+        limit: 100,
+      });
+      return {
+        contents: [
+          {
+            uri,
+            mimeType: "application/json",
+            text: JSON.stringify({ items }, null, 2),
+          },
+        ],
+      };
+    }
+
+    if (uri === "vector://alerts/active") {
+      const items = await this.store.listItems({
+        kind: "alert",
+        status: "firing",
+        limit: 100,
+      });
+      return {
+        contents: [
+          {
+            uri,
+            mimeType: "application/json",
+            text: JSON.stringify({ items }, null, 2),
+          },
+        ],
+      };
+    }
+
+    if (uri.startsWith("vector://items/")) {
+      const itemId = uri.slice("vector://items/".length);
+      const detail = await this.store.getItem({ itemId });
+      if (!detail) {
+        throw new VectorError(`Item not found: ${itemId}`, "NOT_FOUND", 404);
+      }
+      return {
+        contents: [
+          {
+            uri,
+            mimeType: "application/json",
+            text: JSON.stringify(detail, null, 2),
+          },
+        ],
+      };
+    }
+
+    throw new VectorError(`Unknown resource URI: ${uri}`, "NOT_FOUND", 404);
+  }
+
+  private async handleToolCall(
+    params: Record<string, unknown>,
+  ): Promise<unknown> {
+    const name = z.string().min(1).parse(params.name);
+    const args = (params.arguments ?? {}) as Record<string, unknown>;
+
+    switch (name) {
+      case "record_decision": {
+        const input = RecordDecisionInputSchema.parse(args);
+        const { item, deduplicated } = await this.store.recordDecision(input);
+        const payload = {
+          item,
+          itemId: item.id,
+          status: item.status,
+          revision: item.revision,
+          deduplicated,
+          resourceUri: `vector://items/${item.id}`,
+          uiUrl: `${this.options.baseUrl}/?item=${item.id}`,
+          eventTypes: ["decision.resolved"],
+        };
+        return {
+          content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
+          structuredContent: payload,
+          _meta: { ui: { resourceUri: MCP_UI_RESOURCES.decision } },
+        };
+      }
+
+      case "record_alert": {
+        const input = RecordAlertInputSchema.parse(args);
+        const { item, deduplicated } = await this.store.recordAlert(input);
+        const payload = {
+          item,
+          itemId: item.id,
+          status: item.status,
+          occurrenceCount: item.occurrenceCount,
+          deduplicated,
+          resourceUri: `vector://items/${item.id}`,
+          uiUrl: `${this.options.baseUrl}/?item=${item.id}`,
+          eventTypes: ["alert.updated"],
+        };
+        return {
+          content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
+          structuredContent: payload,
+        };
+      }
+
+      case "record_update": {
+        const input = RecordUpdateInputSchema.parse(args);
+        const { item, deduplicated } = await this.store.recordUpdate(input);
+        const payload = {
+          item,
+          itemId: item.id,
+          status: item.status,
+          deduplicated,
+          resourceUri: `vector://items/${item.id}`,
+          uiUrl: `${this.options.baseUrl}/?view=updates&item=${item.id}`,
+        };
+        return {
+          content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
+          structuredContent: payload,
+        };
+      }
+
+      case "get_item": {
+        const input = GetItemInputSchema.parse(args);
+        const item = await this.store.getItem(input);
+        if (!item) {
+          throw new VectorError("Item not found", "NOT_FOUND", 404);
+        }
+        return {
+          content: [{ type: "text", text: JSON.stringify(item, null, 2) }],
+          structuredContent: { item },
+          _meta: { ui: { resourceUri: MCP_UI_RESOURCES.decision } },
+        };
+      }
+
+      case "list_items": {
+        const input = ListItemsInputSchema.parse(args);
+        const items = await this.store.listItems(input);
+        return {
+          content: [
+            { type: "text", text: JSON.stringify({ items }, null, 2) },
+          ],
+          structuredContent: { items },
+          _meta: { ui: { resourceUri: MCP_UI_RESOURCES.inbox } },
+        };
+      }
+
+      case "update_item": {
+        const input = UpdateItemInputSchema.parse(args);
+        const { item } = await this.store.updateItem(input, "mcp");
+        return {
+          content: [{ type: "text", text: JSON.stringify({ item }, null, 2) }],
+          structuredContent: { item },
+        };
+      }
+
+      case "resolve_decision": {
+        const input = ResolveDecisionInputSchema.parse(args);
+        const { item, resolution, mcpEvent } = await this.store.resolveDecision(
+          input,
+          "mcp",
+        );
+        const payload = {
+          item,
+          resolution,
+          eventCursor: mcpEvent.cursor,
+        };
+        return {
+          content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
+          structuredContent: payload,
+          _meta: { ui: { resourceUri: MCP_UI_RESOURCES.decision } },
+        };
+      }
+
+      default:
+        throw new VectorError(`Unknown tool: ${name}`, "UNKNOWN_TOOL", 404);
+    }
+  }
+}

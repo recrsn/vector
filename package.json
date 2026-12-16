@@ -1,0 +1,25 @@
+{
+  "name": "vector",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "bun --watch packages/server/src/index.ts",
+    "dev:demo": "bun --watch packages/server/src/index.ts --demo",
+    "dev:web": "bun --cwd packages/web dev",
+    "build": "bun --cwd packages/web build && bun --cwd packages/web build:mcp-ui",
+    "start": "bun packages/server/src/index.ts",
+    "start:demo": "bun packages/server/src/index.ts --demo",
+    "test": "bun test",
+    "typecheck": "bun x tsc --noEmit",
+    "package": "bun run scripts/package.ts",
+    "install:service": "bun run scripts/install.ts"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "^5.8.0"
+  }
+}
