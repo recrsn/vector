@@ -87,9 +87,12 @@ export function InboxView({ queue, held, focus, closed, layout, onSelect, onBack
   return (
     <>
       {layout !== "detail" && <PageHeader title="Inbox">{queue.length > 0 && `${queue.length} waiting`}</PageHeader>}
-      <div className="flex flex-col gap-5 lg:grid lg:grid-cols-[minmax(17rem,21rem)_minmax(0,1fr)] lg:items-start lg:gap-6">
+      <div className="flex flex-col gap-5 lg:grid lg:grid-cols-[minmax(17rem,21rem)_auto_minmax(0,1fr)] lg:items-start lg:gap-6">
         {layout !== "detail" && (
-          <aside aria-label="Inbox">
+          <aside
+            aria-label="Inbox"
+            className="lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto lg:[scrollbar-width:none] lg:[&::-webkit-scrollbar]:hidden"
+          >
             {queue.length > 0 && (
               <ItemGroup className="mt-1 gap-0.5">
                 {queue.map((item) => (
@@ -127,11 +130,9 @@ export function InboxView({ queue, held, focus, closed, layout, onSelect, onBack
         )}
 
         {layout === "detail" && <BackBar label="Inbox" onBack={onBack} />}
+        {layout === "split" && <Separator orientation="vertical" className="hidden self-stretch lg:block" />}
         {(layout === "split" || (layout === "detail" && focus)) && (
-          <section
-            aria-label="Selected item"
-            className="lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto"
-          >
+          <section aria-label="Selected item">
             {closed && layout === "split" && (
               <Button variant="link" size="sm" onClick={onBack} className="mb-2 h-auto px-0 text-muted-foreground">
                 <ArrowLeft />

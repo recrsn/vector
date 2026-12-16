@@ -130,9 +130,12 @@ export function AlertsView({ groups, focus, layout, onSelect, onBack, onAct }: A
   return (
     <>
       {layout !== "detail" && <PageHeader title="Alerts">{firing > 0 && `${firing} firing`}</PageHeader>}
-      <div className="flex flex-col gap-5 lg:grid lg:grid-cols-[minmax(17rem,21rem)_minmax(0,1fr)] lg:items-start lg:gap-6">
+      <div className="flex flex-col gap-5 lg:grid lg:grid-cols-[minmax(17rem,21rem)_auto_minmax(0,1fr)] lg:items-start lg:gap-6">
         {layout !== "detail" && (
-          <aside aria-label="Alerts">
+          <aside
+            aria-label="Alerts"
+            className="lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto lg:[scrollbar-width:none] lg:[&::-webkit-scrollbar]:hidden"
+          >
             {sections.map((s, i) => (
               <Section key={s.id} {...s} first={i === 0} focusId={focus?.id} onSelect={select} />
             ))}
@@ -163,11 +166,9 @@ export function AlertsView({ groups, focus, layout, onSelect, onBack, onAct }: A
         )}
 
         {layout === "detail" && <BackBar label="Alerts" onBack={onBack} />}
+        {layout === "split" && <Separator orientation="vertical" className="hidden self-stretch lg:block" />}
         {(layout === "split" || (layout === "detail" && focus)) && (
-          <section
-            aria-label="Selected alert"
-            className="lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto"
-          >
+          <section aria-label="Selected alert">
             {focus ? (
               <>
                 <ItemCard key={focus.id} item={focus} onAct={onAct} />
