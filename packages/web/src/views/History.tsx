@@ -1,3 +1,14 @@
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@vector/ui/components/ui/empty";
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemGroup,
+  ItemSeparator,
+  ItemTitle,
+} from "@vector/ui/components/ui/item";
+import { Fragment } from "react";
 import type { LedgerEntry } from "../api.ts";
 import { describeAnswer } from "@vector/ui/lib/actions.ts";
 import { clockTime, dayLabel, humanize } from "@vector/ui/lib/format.ts";
@@ -30,40 +41,44 @@ export function History({
       <p className="mt-2 text-ink-soft">Every answer and status change, in the order it happened.</p>
 
       {entries.length === 0 ? (
-        <p className="mt-6 text-muted">Nothing yet. Your answers will be kept here.</p>
+        <Empty className="mt-6 border">
+          <EmptyHeader>
+            <EmptyTitle>Nothing yet.</EmptyTitle>
+            <EmptyDescription>Your answers will be kept here.</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
       ) : (
         [...groups.entries()].map(([label, list]) => (
           <section key={label} className="mt-6">
-            <h2 className="text-sm text-muted">{label}</h2>
-            <ol className="mt-2">
-              {list.map((entry) => (
-                <li key={entry.id} className="border-b border-line last:border-b-0">
-                  <button
-                    type="button"
-                    onClick={() => onOpen(entry.itemId)}
-                    className="group flex w-full items-baseline gap-4 py-2.5 text-left"
-                  >
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-ink-soft group-hover:text-ink">
-                        <span className="text-ink">{describeAction(entry)}</span>{" "}
-                        {entry.itemTitle}
-                      </span>
-                      {entry.answer && (
-                        <span className="mt-1 block max-w-[62ch] text-sm whitespace-pre-wrap text-ink-soft">
-                          “{entry.answer}”
-                        </span>
-                      )}
-                      {entry.note && (
-                        <span className="mt-1 block max-w-[62ch] text-sm text-muted">{entry.note}</span>
-                      )}
-                    </span>
-                    <span className="shrink-0 text-sm text-muted tabular-nums" title={entry.createdAt}>
-                      {clockTime(entry.createdAt)}
-                    </span>
-                  </button>
-                </li>
+            <h2 className="px-2 text-sm text-muted-foreground">{label}</h2>
+            <ItemGroup className="mt-1">
+              {list.map((entry, i) => (
+                <Fragment key={entry.id}>
+                  {i > 0 && <ItemSeparator />}
+                  <Item asChild size="sm" className="w-full rounded-md px-2 text-left hover:bg-card/60">
+                    <button type="button" onClick={() => onOpen(entry.itemId)}>
+                      <ItemContent className="min-w-0 gap-1">
+                        <ItemTitle className="block font-normal text-ink-soft">
+                          <span className="font-medium text-foreground">{describeAction(entry)}</span>{" "}
+                          {entry.itemTitle}
+                        </ItemTitle>
+                        {entry.answer && (
+                          <ItemDescription className="line-clamp-none whitespace-pre-wrap text-ink-soft">
+                            “{entry.answer}”
+                          </ItemDescription>
+                        )}
+                        {entry.note && (
+                          <ItemDescription className="line-clamp-none">{entry.note}</ItemDescription>
+                        )}
+                      </ItemContent>
+                      <ItemActions className="self-start text-xs text-muted-foreground tabular-nums" title={entry.createdAt}>
+                        {clockTime(entry.createdAt)}
+                      </ItemActions>
+                    </button>
+                  </Item>
+                </Fragment>
               ))}
-            </ol>
+            </ItemGroup>
           </section>
         ))
       )}

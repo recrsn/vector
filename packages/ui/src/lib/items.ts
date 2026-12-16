@@ -26,12 +26,23 @@ export function byUrgency(a: VectorItem, b: VectorItem): number {
   return a.createdAt.localeCompare(b.createdAt);
 }
 
-export function priority(
-  severity: Severity,
-): { text: string; urgent: boolean } | null {
-  if (severity === "P0") return { text: "Urgent", urgent: true };
-  if (severity === "P1") return { text: "High priority", urgent: false };
-  return null;
+export interface PriorityInfo {
+  /** Short code shown in the badge, e.g. "P1". */
+  code: string;
+  /** Plain word, e.g. "High". */
+  label: string;
+  tone: "urgent" | "high" | "normal" | "low";
+}
+
+const PRIORITY: Record<Severity, PriorityInfo> = {
+  P0: { code: "P0", label: "Urgent", tone: "urgent" },
+  P1: { code: "P1", label: "High", tone: "high" },
+  P2: { code: "P2", label: "Normal", tone: "normal" },
+  info: { code: "Info", label: "Low", tone: "low" },
+};
+
+export function priority(severity: Severity): PriorityInfo {
+  return PRIORITY[severity];
 }
 
 const NOUN: Record<VectorItem["kind"], string> = {

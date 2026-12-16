@@ -14,14 +14,17 @@ export type ViewState<T> =
   | { phase: "error"; message: string }
   | { phase: "cancelled" };
 
-/** Host style variables mapped onto Vector's neutral tokens. Accent and urgent stay Vector's own. */
+/** Host style variables mapped onto Vector's neutral tokens. Primary and destructive stay Vector's own. */
 const TOKEN_MAP: Record<string, string> = {
-  "--canvas": "--color-background-primary",
-  "--surface": "--color-background-secondary",
-  "--ink": "--color-text-primary",
+  "--background": "--color-background-primary",
+  "--card": "--color-background-secondary",
+  "--popover": "--color-background-secondary",
+  "--card-foreground": "--color-text-primary",
+  "--popover-foreground": "--color-text-primary",
+  "--foreground": "--color-text-primary",
   "--ink-soft": "--color-text-secondary",
-  "--muted": "--color-text-tertiary",
-  "--line": "--color-border-primary",
+  "--muted-foreground": "--color-text-tertiary",
+  "--border": "--color-border-primary",
   "--font-body": "--font-sans",
   "--font-code": "--font-mono",
 };

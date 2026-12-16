@@ -19,7 +19,7 @@ function inlineToken(token: Token, key: string): ReactNode {
   switch (token.type) {
     case "strong":
       return (
-        <strong key={key} className="font-semibold text-ink">
+        <strong key={key} className="font-semibold text-foreground">
           {inline(t.tokens, key)}
         </strong>
       );
@@ -29,7 +29,7 @@ function inlineToken(token: Token, key: string): ReactNode {
       return <del key={key}>{inline(t.tokens, key)}</del>;
     case "codespan":
       return (
-        <code key={key} className="rounded bg-canvas px-1 py-px font-mono text-[0.85em] text-ink">
+        <code key={key} className="rounded bg-background px-1 py-px font-mono text-[0.85em] text-foreground">
           {(token as Tokens.Codespan).text}
         </code>
       );
@@ -61,9 +61,9 @@ function inlineToken(token: Token, key: string): ReactNode {
 }
 
 const HEADING = [
-  "text-base font-semibold text-ink",
-  "text-[0.9375rem] font-semibold text-ink",
-  "text-sm font-semibold text-ink",
+  "text-base font-semibold text-foreground",
+  "text-[0.9375rem] font-semibold text-foreground",
+  "text-sm font-semibold text-foreground",
 ];
 
 function block(tokens: Token[], key = ""): ReactNode[] {
@@ -94,19 +94,19 @@ function blockToken(token: Token, key: string): ReactNode {
       return (
         <pre
           key={key}
-          className="overflow-x-auto rounded-md bg-canvas px-3 py-2 font-mono text-xs leading-5 text-ink-soft"
+          className="overflow-x-auto rounded-md bg-background px-3 py-2 font-mono text-xs leading-5 text-ink-soft"
         >
           <code>{(token as Tokens.Code).text}</code>
         </pre>
       );
     case "blockquote":
       return (
-        <blockquote key={key} className="border-l-2 border-line pl-3 text-muted">
+        <blockquote key={key} className="border-l-2 border-border pl-3 text-muted-foreground">
           {block((token as Tokens.Blockquote).tokens, key)}
         </blockquote>
       );
     case "hr":
-      return <hr key={key} className="border-line" />;
+      return <hr key={key} className="border-border" />;
     case "list": {
       const list = token as Tokens.List;
       const Tag = list.ordered ? "ol" : "ul";
@@ -115,12 +115,12 @@ function blockToken(token: Token, key: string): ReactNode {
         <Tag
           key={key}
           start={list.ordered && list.start !== 1 && list.start !== "" ? Number(list.start) : undefined}
-          className={`space-y-1 pl-5 ${task ? "list-none pl-0" : list.ordered ? "list-decimal" : "list-disc"} marker:text-muted`}
+          className={`space-y-1 pl-5 ${task ? "list-none pl-0" : list.ordered ? "list-decimal" : "list-disc"} marker:text-muted-foreground`}
         >
           {list.items.map((item, i) => (
             <li key={`${key}${i}`} className={item.task ? "flex gap-2" : undefined}>
               {item.task && (
-                <span aria-hidden className="shrink-0 text-muted">
+                <span aria-hidden className="shrink-0 text-muted-foreground">
                   {item.checked ? "☑" : "☐"}
                 </span>
               )}
@@ -147,7 +147,7 @@ function blockToken(token: Token, key: string): ReactNode {
                 {table.header.map((cell, i) => (
                   <th
                     key={i}
-                    className={`border-b border-line px-2 py-1 font-medium text-muted ${align(cell.align)}`}
+                    className={`border-b border-border px-2 py-1 font-medium text-muted-foreground ${align(cell.align)}`}
                   >
                     {inline(cell.tokens, `${key}h${i}`)}
                   </th>
@@ -158,7 +158,7 @@ function blockToken(token: Token, key: string): ReactNode {
               {table.rows.map((row, r) => (
                 <tr key={r}>
                   {row.map((cell, c) => (
-                    <td key={c} className={`border-b border-line/60 px-2 py-1 align-top ${align(cell.align)}`}>
+                    <td key={c} className={`border-b border-border/60 px-2 py-1 align-top ${align(cell.align)}`}>
                       {inline(cell.tokens, `${key}${r}.${c}`)}
                     </td>
                   ))}

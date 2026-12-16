@@ -1,11 +1,28 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { App } from "./App.tsx";
+import { createBrowserRouter, Navigate, RouterProvider } from "react-router";
+import { Layout } from "./App.tsx";
+import { InboxRoute } from "./routes/InboxRoute.tsx";
+import { HistoryRoute, UpdatesRoute } from "./routes/OtherRoutes.tsx";
 import "./styles.css";
+
+const router = createBrowserRouter([
+  {
+    element: <Layout />,
+    children: [
+      { index: true, element: <InboxRoute /> },
+      { path: "items/:itemId", element: <InboxRoute /> },
+      { path: "updates", element: <UpdatesRoute /> },
+      { path: "updates/:itemId", element: <UpdatesRoute /> },
+      { path: "history", element: <HistoryRoute /> },
+      { path: "*", element: <Navigate to="/" replace /> },
+    ],
+  },
+]);
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
+    <RouterProvider router={router} />
   </StrictMode>,
 );
 

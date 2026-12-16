@@ -1,9 +1,18 @@
-import type { ItemDetail, VectorItem } from "@vector/shared";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { act, fetchActiveItems, fetchItemDetail, fetchLedger, type LedgerEntry } from "./api.ts";
-import { type Command, CommandMenu, ShortcutSheet } from "./components/Overlay.tsx";
+import type { VectorItem } from "@vector/shared";
 import type { ItemAction } from "@vector/ui/lib/actions.ts";
 import { byUrgency, needsYou, onHold } from "@vector/ui/lib/items.ts";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Alert, AlertDescription } from "@vector/ui/components/ui/alert";
+import { Button } from "@vector/ui/components/ui/button";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@vector/ui/components/ui/empty";
+import { Kbd, KbdGroup } from "@vector/ui/components/ui/kbd";
+import { Tabs, TabsList, TabsTrigger } from "@vector/ui/components/ui/tabs";
+import { Info, Search, WifiOff } from "lucide-react";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
+import { act, fetchActiveItems } from "./api.ts";
+import type { AppContext } from "./app-context.ts";
+import { isTyping } from "./lib/keys.ts";
+import { type Command, CommandMenu, ShortcutSheet } from "./components/Overlay.tsx";
 import {
   notificationsOn,
   notificationsSupported,
@@ -12,27 +21,9 @@ import {
   turnOffNotifications,
   turnOnNotifications,
 } from "./lib/notify.ts";
-import { type Done, Inbox } from "./views/Inbox.tsx";
-import { History } from "./views/History.tsx";
-import { Updates } from "./views/Updates.tsx";
+import type { Done } from "./views/Inbox.tsx";
 
-type View = "inbox" | "updates" | "history";
 type Theme = "system" | "light" | "dark";
-
-function readUrl(): { view: View; itemId: string | null } {
-  const params = new URLSearchParams(window.location.search);
-  const raw = params.get("view");
-  const view: View = raw === "updates" || raw === "history" ? raw : "inbox";
-  return { view, itemId: params.get("item") };
-}
-
-function writeUrl(view: View, itemId: string | null) {
-  const params = new URLSearchParams();
-  if (view !== "inbox") params.set("view", view);
-  if (itemId) params.set("item", itemId);
-  const qs = params.toString();
-  window.history.replaceState(null, "", qs ? `?${qs}` : window.location.pathname);
-}
 
 function useTheme(): [Theme, (t: Theme) => void] {
   const [theme, setTheme] = useState<Theme>(
@@ -50,29 +41,13 @@ function useTheme(): [Theme, (t: Theme) => void] {
   return [theme, setTheme];
 }
 
-function isTyping(target: EventTarget | null): boolean {
-  const el = target as HTMLElement | null;
-  return Boolean(
-    el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable),
-  );
-}
-
-export function App() {
-  const initial = useMemo(readUrl, []);
-  const [view, setView] = useState<View>(initial.view);
+/** Header, live data, overlays. Routes render in the outlet. */
+export function Layout() {
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
   const [items, setItems] = useState<VectorItem[]>([]);
   const [loaded, setLoaded] = useState(false);
-  const [ledger, setLedger] = useState<LedgerEntry[]>([]);
-  // The item on screen. It stays put until the person acts or moves on, so a
-  // live reload never swaps the card under the pointer.
-  const [focusId, setFocusId] = useState<string | null>(
-    initial.view === "inbox" ? initial.itemId : null,
-  );
   const [reloads, setReloads] = useState(0);
-  const [openUpdateId, setOpenUpdateId] = useState<string | null>(
-    initial.view === "updates" ? initial.itemId : null,
-  );
-  const [detail, setDetail] = useState<ItemDetail | null>(null);
   const [done, setDone] = useState<Done | null>(null);
   const [offline, setOffline] = useState(false);
   const [overlay, setOverlay] = useState<"commands" | "shortcuts" | null>(null);
@@ -96,50 +71,18 @@ export function App() {
     [items],
   );
 
-  // With nothing on screen, latch the most urgent item.
-  useEffect(() => {
-    if (loaded && !focusId && queue[0]) setFocusId(queue[0].id);
-  }, [loaded, focusId, queue]);
-
-  // Full detail for the item on screen, refreshed on every reload. This also
-  // covers items that are closed or outside the active lists.
-  useEffect(() => {
-    if (!focusId) {
-      setDetail(null);
-      return;
-    }
-    let cancelled = false;
-    fetchItemDetail(focusId)
-      .then((d) => {
-        if (!cancelled) setDetail(d);
-      })
-      .catch(() => {
-        if (!cancelled) setFocusId(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [focusId, reloads]);
-
-  const focusItem = useMemo(() => {
-    if (!focusId) return null;
-    const listed = items.find((i) => i.id === focusId);
-    if (detail?.id === focusId) return listed ? { ...detail, ...listed } : detail;
-    return listed ?? null;
-  }, [focusId, items, detail]);
-  const closed = Boolean(focusItem && !needsYou(focusItem) && !onHold(focusItem));
-
   const reload = useCallback(async () => {
     try {
       const next = await fetchActiveItems();
       setItems(next);
       setLoaded(true);
       setReloads((n) => n + 1);
-      if (view === "history") setLedger(await fetchLedger());
+      return next;
     } catch {
       // Keep the last good state; the connection notice covers outages.
+      return null;
     }
-  }, [view]);
+  }, []);
 
   useEffect(() => {
     void reload();
@@ -186,13 +129,6 @@ export function App() {
     };
   }, []);
 
-  useEffect(() => {
-    writeUrl(
-      view,
-      view === "inbox" ? (closed ? focusId : null) : view === "updates" ? openUpdateId : null,
-    );
-  }, [view, closed, focusId, openUpdateId]);
-
   // The confirmation line fades by itself; clear it so the count returns.
   useEffect(() => {
     if (!done) return;
@@ -200,46 +136,27 @@ export function App() {
     return () => clearTimeout(timer);
   }, [done]);
 
-  const handleAct = useCallback(
-    async (item: VectorItem, action: ItemAction, note?: string) => {
-      try {
-        await act(item, action.intent, note);
-      } catch (err) {
-        void reloadRef.current();
-        throw err;
-      }
-      // Reload first, so the next card is picked from the fresh queue.
-      await reloadRef.current();
-      setDone({ label: action.doneLabel, title: item.title, at: Date.now() });
-      if (item.kind !== "update") setFocusId(null);
-    },
-    [],
-  );
-
-  const openItem = useCallback(
-    (id: string) => {
-      const item = items.find((i) => i.id === id);
-      if (item?.kind === "update") {
-        setView("updates");
-        setOpenUpdateId(id);
-        return;
-      }
-      setView("inbox");
-      setDone(null);
-      setFocusId(id);
-      window.scrollTo({ top: 0 });
-    },
-    [items],
-  );
-
-  const go = useCallback((next: View) => {
-    setView(next);
-    setDone(null);
-    if (next === "inbox") setFocusId(null);
-    window.scrollTo({ top: 0 });
+  const handleAct = useCallback(async (item: VectorItem, action: ItemAction, note?: string) => {
+    try {
+      await act(item, action.intent, note);
+    } catch (err) {
+      void reloadRef.current();
+      throw err;
+    }
+    const next = await reloadRef.current();
+    setDone({ label: action.doneLabel, title: item.title, at: Date.now() });
+    return next;
   }, []);
 
-  // Keyboard. No single key sends an answer: digits only move focus to a button.
+  const openItem = useCallback(
+    (item: VectorItem) => {
+      setDone(null);
+      navigate(item.kind === "update" ? `/updates/${item.id}` : `/items/${item.id}`);
+    },
+    [navigate],
+  );
+
+  // Global keys. Route-specific keys live with their route.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -248,55 +165,26 @@ export function App() {
         return;
       }
       if (overlay || isTyping(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
-
       if (e.key === "?") {
         e.preventDefault();
         setOverlay("shortcuts");
-        return;
-      }
-      if (view !== "inbox") return;
-
-      const list = [...queue, ...held];
-      const idx = list.findIndex((i) => i.id === focusItem?.id);
-      if (e.key === "j" || e.key === "k") {
-        const next = list[e.key === "j" ? idx + 1 : idx - 1];
-        if (next) {
-          e.preventDefault();
-          setDone(null);
-          setFocusId(next.id);
-        }
-      } else if (/^[1-9]$/.test(e.key)) {
-        const button = document.querySelector<HTMLButtonElement>(
-          `[data-action-index="${Number(e.key) - 1}"]`,
-        );
-        if (button) {
-          e.preventDefault();
-          button.focus();
-        }
-      } else if (e.key === "n") {
-        const toggle = document.querySelector<HTMLElement>("[data-note-toggle]");
-        if (toggle) {
-          e.preventDefault();
-          toggle.click();
-        }
-      } else if (e.key === "c") {
-        const toggle = document.querySelector<HTMLElement>("[data-context-toggle]");
-        if (toggle) {
-          e.preventDefault();
-          toggle.click();
-        }
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [overlay, view, queue, held, focusItem?.id]);
+  }, [overlay]);
 
   const commands = useMemo<Command[]>(() => {
     const list: Command[] = [
-      { id: "go-inbox", label: "Go to Inbox", run: () => go("inbox") },
-      { id: "go-updates", label: "Go to Updates", run: () => go("updates") },
-      { id: "go-history", label: "Go to History", run: () => go("history") },
-      { id: "shortcuts", label: "Show keyboard shortcuts", run: () => setOverlay("shortcuts") },
+      { id: "go-inbox", label: "Go to Inbox", group: "Actions", run: () => navigate("/") },
+      { id: "go-updates", label: "Go to Updates", group: "Actions", run: () => navigate("/updates") },
+      { id: "go-history", label: "Go to History", group: "Actions", run: () => navigate("/history") },
+      {
+        id: "shortcuts",
+        label: "Show keyboard shortcuts",
+        group: "Actions",
+        run: () => setOverlay("shortcuts"),
+      },
     ];
     if (notificationsSupported()) {
       list.push(
@@ -304,6 +192,7 @@ export function App() {
           ? {
               id: "notify-off",
               label: "Turn off notifications",
+              group: "Actions",
               run: () => {
                 turnOffNotifications();
                 setNotifyOn(false);
@@ -313,6 +202,7 @@ export function App() {
           : {
               id: "notify-on",
               label: "Notify me about urgent items",
+              group: "Actions",
               run: async () => {
                 const on = await turnOnNotifications();
                 setNotifyOn(on);
@@ -330,103 +220,105 @@ export function App() {
         list.push({
           id: `theme-${t}`,
           label: t === "system" ? "Match system appearance" : `Use ${t} appearance`,
+          group: "Actions",
           run: () => setTheme(t),
         });
       }
     }
     for (const item of [...queue, ...held, ...updates]) {
-      list.push({ id: `item-${item.id}`, label: item.title, run: () => openItem(item.id) });
+      list.push({ id: `item-${item.id}`, label: item.title, group: "Items", run: () => openItem(item) });
     }
     return list;
-  }, [go, theme, setTheme, notifyOn, queue, held, updates, openItem]);
+  }, [navigate, theme, setTheme, notifyOn, queue, held, updates, openItem]);
 
-  const tabs: Array<{ id: View; label: string; count?: number }> = [
-    { id: "inbox", label: "Inbox", count: queue.length },
-    { id: "updates", label: "Updates" },
-    { id: "history", label: "History" },
+  const tabs = [
+    { to: "/", label: "Inbox", count: queue.length, match: (p: string) => p === "/" || p.startsWith("/items") },
+    { to: "/updates", label: "Updates", match: (p: string) => p.startsWith("/updates") },
+    { to: "/history", label: "History", match: (p: string) => p.startsWith("/history") },
   ];
+
+  const context: AppContext = {
+    items,
+    queue,
+    held,
+    updates,
+    reloads,
+    done,
+    setDone,
+    reload,
+    act: handleAct,
+  };
 
   return (
     <div className="mx-auto min-h-screen max-w-[76rem] px-[max(1rem,env(safe-area-inset-left))] pb-[max(4rem,env(safe-area-inset-bottom))]">
       <header className="flex items-center gap-5 pt-[max(1rem,env(safe-area-inset-top))] pb-5">
         <span className="font-display text-lg font-semibold tracking-tight">vector</span>
-        <nav aria-label="Main" className="flex items-center gap-1">
-          {tabs.map((tab) => {
-            const active = view === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                aria-current={active ? "page" : undefined}
-                onClick={() => go(tab.id)}
-                className={`rounded-md px-2.5 py-1 text-sm transition-colors ${
-                  active ? "bg-surface text-ink" : "text-muted hover:text-ink"
-                }`}
-              >
-                {tab.label}
-                {tab.count ? <span className="ml-1.5 text-muted tabular-nums">{tab.count}</span> : null}
-              </button>
-            );
-          })}
-        </nav>
+        <Tabs value={tabs.find((t) => t.match(pathname))?.to ?? ""}>
+          <TabsList aria-label="Main" className="h-8">
+            {tabs.map((tab) => (
+              <TabsTrigger key={tab.to} value={tab.to} asChild className="px-2.5">
+                <NavLink to={tab.to} onClick={() => setDone(null)}>
+                  {tab.label}
+                  {tab.count ? <span className="text-muted-foreground tabular-nums">{tab.count}</span> : null}
+                </NavLink>
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
         <div className="ml-auto flex items-center gap-4">
-          {offline && <span className="text-sm text-muted">Reconnecting…</span>}
-          <button
-            type="button"
+          {offline && <span className="text-sm text-muted-foreground">Reconnecting…</span>}
+          <Button
+            variant="outline"
+            size="sm"
             onClick={() => setOverlay("commands")}
-            className="text-sm text-muted hover:text-ink"
             aria-label="Open commands"
             title="Commands (⌘K). Press ? for shortcuts."
+            className="text-muted-foreground"
           >
-            <span className="kbd">⌘K</span>
-          </button>
+            <Search />
+            <KbdGroup>
+              <Kbd>⌘</Kbd>
+              <Kbd>K</Kbd>
+            </KbdGroup>
+          </Button>
         </div>
       </header>
 
       <main>
         {notice && (
-          <p role="status" className="settle -mt-2 mb-4 text-sm text-muted">
-            {notice}
-          </p>
+          <Alert role="status" className="settle mb-4 max-w-[48rem]">
+            <Info />
+            <AlertDescription>{notice}</AlertDescription>
+          </Alert>
         )}
         {!loaded ? (
           offline ? (
-            <div className="settle mt-10">
-              <h1 className="font-display text-xl leading-tight font-semibold tracking-tight">
-                Vector is not reachable.
-              </h1>
-              <p className="mt-3 max-w-[52ch] text-ink-soft">
-                Check that the Vector service is running. This page reconnects on its own.
-              </p>
-            </div>
+            <Empty className="settle mt-10">
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <WifiOff />
+                </EmptyMedia>
+                <EmptyTitle>Vector is not reachable.</EmptyTitle>
+                <EmptyDescription>
+                  Check that the Vector service is running. This page reconnects on its own.
+                </EmptyDescription>
+              </EmptyHeader>
+            </Empty>
           ) : null
-        ) : view === "inbox" ? (
-          <Inbox
-            queue={queue}
-            held={held}
-            focus={focusItem}
-            closed={closed}
-            done={done}
-            onSelect={(id) => {
-              setDone(null);
-              setFocusId(id);
-            }}
-            onBack={() => setFocusId(null)}
-            onAct={handleAct}
-          />
-        ) : view === "updates" ? (
-          <div className="max-w-[48rem]">
-            <Updates updates={updates} openId={openUpdateId} onToggle={setOpenUpdateId} onAct={handleAct} />
-          </div>
         ) : (
-          <div className="max-w-[48rem]">
-            <History entries={ledger} onOpen={openItem} />
-          </div>
+          <Outlet context={context} />
         )}
       </main>
 
-      {overlay === "commands" && <CommandMenu commands={commands} onClose={() => setOverlay(null)} />}
-      {overlay === "shortcuts" && <ShortcutSheet onClose={() => setOverlay(null)} />}
+      <CommandMenu
+        open={overlay === "commands"}
+        commands={commands}
+        onOpenChange={(open) => setOverlay(open ? "commands" : null)}
+      />
+      <ShortcutSheet
+        open={overlay === "shortcuts"}
+        onOpenChange={(open) => setOverlay(open ? "shortcuts" : null)}
+      />
     </div>
   );
 }

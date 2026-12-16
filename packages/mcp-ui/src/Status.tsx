@@ -8,5 +8,5 @@ export function Status({ state }: { state: Exclude<ViewState<unknown>, { phase: 
       : state.phase === "cancelled"
         ? "The request was cancelled."
         : state.message;
-  return <p className="p-5 text-sm text-muted">{text}</p>;
+  return <p className="p-5 text-sm text-muted-foreground">{text}</p>;
 }

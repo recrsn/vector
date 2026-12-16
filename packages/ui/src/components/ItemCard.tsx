@@ -1,5 +1,6 @@
 import type { ItemDetail, VectorItem } from "@vector/shared";
-import { useLayoutEffect, useRef, useState } from "react";
+import { AlertCircle, PencilLine } from "lucide-react";
+import { Fragment, useRef, useState } from "react";
 import {
   actionsFor,
   answerAction,
@@ -9,15 +10,22 @@ import {
   type ItemAction,
 } from "../lib/actions.ts";
 import { timeAgo } from "../lib/format.ts";
-import { describeOrigin, outcomeLabel, priority } from "../lib/items.ts";
-import { Context } from "./Context.tsx";
-import { Markdown } from "./Markdown.tsx";
+import { describeOrigin, outcomeLabel } from "../lib/items.ts";
+import { Priority } from "./Priority.tsx";
+import { Body, Links } from "./Body.tsx";
+import { Alert, AlertDescription } from "./ui/alert";
+import { Badge } from "./ui/badge";
+import { Button } from "./ui/button";
+import { Checkbox } from "./ui/checkbox";
+import { Item, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemSeparator, ItemTitle } from "./ui/item";
+import { Kbd } from "./ui/kbd";
+import { Textarea } from "./ui/textarea";
 
-const TONE_CLASS: Record<ItemAction["tone"], string> = {
-  primary: "btn btn-primary",
-  neutral: "btn btn-neutral",
-  danger: "btn btn-danger",
-  quiet: "btn btn-quiet",
+const TONE: Record<ItemAction["tone"], { variant: "default" | "outline" | "ghost"; className?: string }> = {
+  primary: { variant: "default" },
+  neutral: { variant: "outline" },
+  danger: { variant: "outline", className: "text-destructive hover:text-destructive" },
+  quiet: { variant: "ghost", className: "text-muted-foreground" },
 };
 
 interface ItemCardProps {
@@ -26,37 +34,8 @@ interface ItemCardProps {
   compact?: boolean;
 }
 
-/** Long context starts clamped, with a way to read all of it. */
-function Body({ source }: { source: string }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [overflows, setOverflows] = useState(false);
-  const [open, setOpen] = useState(false);
-
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (el) setOverflows(el.scrollHeight > el.clientHeight + 4);
-  }, [source]);
-
-  return (
-    <div className="mt-3 max-w-[68ch]">
-      <div ref={ref} className={`relative ${open ? "" : "max-h-72 overflow-hidden"}`}>
-        <Markdown source={source} />
-        {overflows && !open && (
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-[var(--card-bg,var(--canvas))] to-transparent" />
-        )}
-      </div>
-      {overflows && (
-        <button type="button" onClick={() => setOpen((o) => !o)} className="link-quiet mt-1 text-sm">
-          {open ? "Show less" : "Show all"}
-        </button>
-      )}
-    </div>
-  );
-}
-
 /**
- * One item: the question, its context and its answers, then
- * "More context" and "Technical details" behind disclosures.
+ * One item: the question, its context and links, then its answers.
  * Callers pass key={item.id} so local state resets per item.
  */
 export function ItemCard({ item, onAct, compact = false }: ItemCardProps) {
@@ -71,7 +50,6 @@ export function ItemCard({ item, onAct, compact = false }: ItemCardProps) {
   const isDecision = item.kind === "decision";
   const open = isDecision ? decisionOpen(item) : actionsFor(item).length > 0;
   const actions = actionsFor(item);
-  const prio = priority(item.severity);
   const latest = "latestResolution" in item ? item.latestResolution : null;
 
   // Guard against a double-click landing on the next item's buttons.
@@ -103,19 +81,20 @@ export function ItemCard({ item, onAct, compact = false }: ItemCardProps) {
     <article className="settle" aria-labelledby={`title-${item.id}`}>
       <h1
         id={`title-${item.id}`}
-        className={`font-display font-semibold tracking-tight text-balance text-ink ${
+        className={`font-display font-semibold tracking-tight text-balance text-foreground ${
           compact ? "text-base leading-snug" : "text-xl leading-snug"
         }`}
       >
         {item.title}
       </h1>
-      <p className="mt-1 text-sm text-muted">
-        {prio && <span className={prio.urgent ? "font-medium text-urgent" : "font-medium text-ink-soft"}>{prio.text} · </span>}
-        {describeOrigin(item)}
+      <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
+        <Priority severity={item.severity} />
+        <span>{describeOrigin(item)}</span>
       </p>
-      <p className="mt-2 max-w-[68ch] text-ink">{item.summary}</p>
+      <p className="mt-2 max-w-[68ch] text-foreground">{item.summary}</p>
 
-      {isDecision && item.bodyMd && <Body source={item.bodyMd} />}
+      {item.bodyMd && <Body source={item.bodyMd} />}
+      <Links links={item.links} />
 
       {open ? (
         <div className="mt-4">
@@ -125,81 +104,90 @@ export function ItemCard({ item, onAct, compact = false }: ItemCardProps) {
                 {item.multiSelect ? "Choose one or more" : "Choose one"}
               </legend>
               {item.multiSelect && (
-                <p className="mb-1.5 text-sm text-muted">Choose one or more.</p>
+                <p className="mb-1.5 text-sm text-muted-foreground">Choose one or more.</p>
               )}
-              <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface">
-                {item.options.map((opt) => {
+              <ItemGroup className="overflow-hidden rounded-lg border bg-card">
+                {item.options.map((opt, n) => {
                   const i = index++;
-                  const recommended = opt.style === "primary";
-                  const body = (
-                    <span className="min-w-0 flex-1">
-                      <span
-                        className={`block font-medium ${opt.style === "danger" ? "text-urgent" : "text-ink"}`}
-                      >
+                  const content = (
+                    <ItemContent className="gap-0.5">
+                      <ItemTitle className={opt.style === "danger" ? "text-destructive" : undefined}>
                         {opt.label}
-                        {recommended && (
-                          <span className="ml-2 align-[1px] text-xs font-normal text-accent">Recommended</span>
+                        {opt.style === "primary" && (
+                          <Badge variant="secondary" className="px-1.5 py-0 text-[0.6875rem] font-normal text-primary">
+                            Recommended
+                          </Badge>
                         )}
-                      </span>
-                      {opt.description && (
-                        <span className="mt-0.5 block text-sm text-muted">{opt.description}</span>
-                      )}
-                    </span>
+                      </ItemTitle>
+                      {opt.description && <ItemDescription>{opt.description}</ItemDescription>}
+                    </ItemContent>
                   );
                   return (
-                    <li key={opt.id}>
+                    <Fragment key={opt.id}>
+                      {n > 0 && <ItemSeparator />}
                       {item.multiSelect ? (
-                        <label className="option-row">
-                          <input
-                            type="checkbox"
-                            data-action-index={i}
-                            checked={picked.includes(opt.id)}
-                            disabled={busy}
-                            onChange={() => togglePick(opt.id)}
-                            className="mt-1 size-4 shrink-0 accent-[var(--accent)]"
-                          />
-                          {body}
-                        </label>
-                      ) : (
-                        <button
-                          type="button"
-                          data-action-index={i}
-                          disabled={busy}
-                          onClick={() => sendAnswer([opt.id])}
-                          className="option-row w-full text-left"
+                        <Item
+                          asChild
+                          size="sm"
+                          className="cursor-pointer rounded-none hover:bg-accent/50 has-[[data-state=checked]]:bg-accent"
                         >
-                          <span aria-hidden className="mt-0.5 w-4 shrink-0 text-xs text-muted tabular-nums">
-                            {i < 9 ? i + 1 : ""}
-                          </span>
-                          {body}
-                        </button>
+                          <label>
+                            <ItemMedia className="self-start pt-0.5">
+                              <Checkbox
+                                data-action-index={i}
+                                checked={picked.includes(opt.id)}
+                                disabled={busy}
+                                onCheckedChange={() => togglePick(opt.id)}
+                              />
+                            </ItemMedia>
+                            {content}
+                          </label>
+                        </Item>
+                      ) : (
+                        <Item asChild size="sm" className="rounded-none text-left hover:bg-accent/50">
+                          <button
+                            type="button"
+                            data-action-index={i}
+                            disabled={busy}
+                            onClick={() => sendAnswer([opt.id])}
+                          >
+                            <ItemMedia className="w-4 self-start pt-0.5 text-xs text-muted-foreground tabular-nums">
+                              {i < 9 ? <Kbd>{i + 1}</Kbd> : null}
+                            </ItemMedia>
+                            {content}
+                          </button>
+                        </Item>
                       )}
-                    </li>
+                    </Fragment>
                   );
                 })}
-                <li>
+                <ItemSeparator />
+                <Item asChild size="sm" className="rounded-none text-left text-muted-foreground hover:bg-accent/50 hover:text-foreground">
                   <button
                     type="button"
                     data-other-toggle
                     onClick={() => setOtherOpen((o) => !o)}
                     aria-expanded={otherOpen}
-                    className="option-row w-full text-left text-muted hover:text-ink"
                   >
-                    <span aria-hidden className="mt-0.5 w-4 shrink-0 text-xs">…</span>
-                    <span>Something else</span>
+                    <ItemMedia className="w-4">
+                      <PencilLine />
+                    </ItemMedia>
+                    <ItemContent>
+                      <ItemTitle className="font-normal">Something else</ItemTitle>
+                    </ItemContent>
                   </button>
-                </li>
-              </ul>
+                </Item>
+              </ItemGroup>
             </fieldset>
           )}
 
           {otherOpen && (
             <div className="mt-3 max-w-[68ch]">
               <label className="block">
-                <span className="text-sm text-muted">
+                <span className="text-sm text-muted-foreground">
                   Your answer. The agent gets it word for word and follows it over any choice.
                 </span>
-                <textarea
+                <Textarea
                   autoFocus
                   rows={3}
                   value={other}
@@ -211,73 +199,66 @@ export function ItemCard({ item, onAct, compact = false }: ItemCardProps) {
                       sendAnswer(item.multiSelect ? picked : []);
                     }
                   }}
-                  className="field mt-1.5"
+                  className="mt-1.5 min-h-0"
                 />
               </label>
               {!item.multiSelect && (
-                <button
-                  type="button"
-                  disabled={busy || !other.trim()}
-                  onClick={() => sendAnswer([])}
-                  className="btn btn-primary mt-2"
-                >
+                <Button size="sm" disabled={busy || !other.trim()} onClick={() => sendAnswer([])} className="mt-2">
                   Send answer
-                </button>
+                </Button>
               )}
             </div>
           )}
 
           <div className="mt-3 flex flex-wrap items-center gap-1.5">
             {isDecision && item.multiSelect && item.options.length > 0 && (
-              <button
-                type="button"
-                disabled={busy || !canSendMulti}
-                onClick={() => sendAnswer(picked)}
-                className="btn btn-primary"
-              >
+              <Button size="sm" disabled={busy || !canSendMulti} onClick={() => sendAnswer(picked)}>
                 {picked.length > 1 ? `Send ${picked.length} choices` : "Send"}
-              </button>
+              </Button>
             )}
             {actions.map((action) => (
-              <button
+              <Button
                 key={action.id}
-                type="button"
+                size="sm"
+                variant={TONE[action.tone].variant}
+                className={TONE[action.tone].className}
                 data-action-index={index++}
                 disabled={busy}
                 onClick={() => void run(action)}
-                className={TONE_CLASS[action.tone]}
               >
                 {action.label}
-              </button>
+              </Button>
             ))}
             {isDecision && item.options.length === 0 && !otherOpen && (
-              <button
-                type="button"
+              <Button
+                size="sm"
+                variant="ghost"
+                className="text-muted-foreground"
                 data-other-toggle
                 onClick={() => setOtherOpen(true)}
-                className="btn btn-quiet"
               >
                 Something else
-              </button>
+              </Button>
             )}
             {!noteOpen && (
-              <button
-                type="button"
+              <Button
+                size="sm"
+                variant="ghost"
+                className="text-muted-foreground"
                 data-note-toggle
                 onClick={() => setNoteOpen(true)}
-                className="btn btn-quiet"
               >
                 Add a note
-              </button>
+              </Button>
             )}
           </div>
 
           {noteOpen && (
             <label className="mt-3 block max-w-[68ch]">
-              <span className="text-sm text-muted">
+              <span className="text-sm text-muted-foreground">
                 Note for the agent. It is sent with your answer, word for word.
               </span>
-              <textarea
+              <Textarea
                 autoFocus
                 rows={2}
                 value={note}
@@ -285,22 +266,22 @@ export function ItemCard({ item, onAct, compact = false }: ItemCardProps) {
                 onKeyDown={(e) => {
                   if (e.key === "Escape") (e.target as HTMLElement).blur();
                 }}
-                className="field mt-1.5"
+                className="mt-1.5 min-h-0"
               />
             </label>
           )}
 
           {error && (
-            <p role="alert" className="mt-3 text-sm text-urgent">
-              {error}
-            </p>
+            <Alert variant="destructive" className="mt-3 max-w-[68ch]">
+              <AlertCircle />
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
           )}
         </div>
       ) : (
         <Outcome item={item} latest={latest} />
       )}
 
-      <Context item={item} showBody={!isDecision} />
     </article>
   );
 }
@@ -318,17 +299,17 @@ function Outcome({
     : outcomeLabel(item.status);
   return (
     <div className="mt-4 space-y-2">
-      <p className="text-ink">
+      <p className="text-foreground">
         {label}
         {latest ? ` ${timeAgo(latest.createdAt)}` : ""}.
       </p>
       {answered && latest.answer && (
-        <blockquote className="max-w-[68ch] border-l-2 border-accent pl-3 whitespace-pre-wrap text-ink">
+        <blockquote className="max-w-[68ch] border-l-2 border-primary pl-3 whitespace-pre-wrap text-foreground">
           {latest.answer}
         </blockquote>
       )}
       {latest?.note && (
-        <blockquote className="max-w-[68ch] border-l-2 border-line pl-3 whitespace-pre-wrap text-ink-soft">
+        <blockquote className="max-w-[68ch] border-l-2 border-border pl-3 whitespace-pre-wrap text-ink-soft">
           {latest.note}
         </blockquote>
       )}

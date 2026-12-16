@@ -49,7 +49,7 @@ export async function notify(item: VectorItem): Promise<void> {
     body: item.summary,
     tag: item.id,
     icon: "/icon-192.png",
-    data: { url: `/?item=${encodeURIComponent(item.id)}` },
+    data: { url: `/items/${encodeURIComponent(item.id)}` },
   };
   const registration = await navigator.serviceWorker?.getRegistration();
   if (registration) {

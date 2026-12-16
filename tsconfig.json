@@ -11,7 +11,13 @@
     "allowImportingTsExtensions": true,
     "noEmit": true,
     "resolveJsonModule": true,
-    "isolatedModules": true
+    "isolatedModules": true,
+    "baseUrl": ".",
+    "paths": {
+      "@vector/ui/*": [
+        "./packages/ui/src/*"
+      ]
+    }
   },
   "include": [
     "packages/shared/src/**/*",

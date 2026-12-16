@@ -1,6 +1,20 @@
 import type { VectorItem } from "@vector/shared";
 import { useState } from "react";
-import { Context } from "@vector/ui/components/Context.tsx";
+import { Body, Links } from "@vector/ui/components/Body.tsx";
+import { Alert, AlertDescription } from "@vector/ui/components/ui/alert";
+import { Button } from "@vector/ui/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@vector/ui/components/ui/collapsible";
+import { Empty, EmptyHeader, EmptyTitle } from "@vector/ui/components/ui/empty";
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemGroup,
+  ItemSeparator,
+  ItemTitle,
+} from "@vector/ui/components/ui/item";
+import { AlertCircle } from "lucide-react";
 import type { ItemAction } from "@vector/ui/lib/actions.ts";
 import { actionsFor } from "@vector/ui/lib/actions.ts";
 import { timeAgo } from "@vector/ui/lib/format.ts";
@@ -28,33 +42,34 @@ function UpdateRow({
   const archived = item.status === "archived";
 
   return (
-    <li className="border-b border-line last:border-b-0">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={onToggle}
-        className="flex w-full items-baseline gap-4 py-2.5 text-left"
-      >
-        <span className="min-w-0 flex-1">
-          <span className={`block ${archived ? "text-muted" : "text-ink"}`}>{item.title}</span>
-          {!open && <span className="mt-0.5 block truncate text-sm text-muted">{item.summary}</span>}
-        </span>
-        <span className="shrink-0 text-sm text-muted tabular-nums" title={item.updatedAt}>
-          {timeAgo(item.updatedAt)}
-        </span>
-      </button>
+    <Collapsible open={open} onOpenChange={onToggle} role="listitem">
+      <CollapsibleTrigger asChild>
+        <Item asChild size="sm" className="w-full rounded-md px-2 text-left hover:bg-card/60">
+          <button type="button">
+            <ItemContent className="min-w-0 gap-0.5">
+              <ItemTitle className={archived ? "text-muted-foreground" : undefined}>{item.title}</ItemTitle>
+              {!open && <ItemDescription className="line-clamp-1">{item.summary}</ItemDescription>}
+            </ItemContent>
+            <ItemActions className="self-start text-xs text-muted-foreground tabular-nums" title={item.updatedAt}>
+              {timeAgo(item.updatedAt)}
+            </ItemActions>
+          </button>
+        </Item>
+      </CollapsibleTrigger>
 
-      {open && (
-        <div className="settle pb-4">
+      <CollapsibleContent>
+        <div className="settle px-2 pb-4">
           <p className="max-w-[62ch] text-ink-soft">{item.summary}</p>
-          {item.source && <p className="mt-2 text-sm text-muted">From {item.source}.</p>}
+          {item.source && <p className="mt-2 text-sm text-muted-foreground">From {item.source}.</p>}
+          {item.bodyMd && <Body source={item.bodyMd} />}
+          <Links links={item.links} />
           <div className="mt-4 flex flex-wrap gap-2">
             {actionsFor(item).map((action) => (
-              <button
+              <Button
                 key={action.id}
-                type="button"
+                size="sm"
+                variant="outline"
                 disabled={busy}
-                className="btn btn-neutral"
                 onClick={async () => {
                   setBusy(true);
                   setError(null);
@@ -68,18 +83,18 @@ function UpdateRow({
                 }}
               >
                 {action.label}
-              </button>
+              </Button>
             ))}
           </div>
           {error && (
-            <p role="alert" className="mt-3 text-sm text-urgent">
-              {error}
-            </p>
+            <Alert variant="destructive" className="mt-3">
+              <AlertCircle />
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
           )}
-          <Context item={item} />
         </div>
-      )}
-    </li>
+      </CollapsibleContent>
+    </Collapsible>
   );
 }
 
@@ -95,9 +110,13 @@ export function Updates({ updates, openId, onToggle, onAct }: UpdatesProps) {
       <p className="mt-2 text-ink-soft">Progress your agents shared. Nothing here needs an answer.</p>
 
       {shown.length === 0 ? (
-        <p className="mt-6 text-muted">No new updates.</p>
+        <Empty className="mt-6 border">
+          <EmptyHeader>
+            <EmptyTitle>No new updates.</EmptyTitle>
+          </EmptyHeader>
+        </Empty>
       ) : (
-        <ul className="mt-5">
+        <ItemGroup className="mt-5">
           {shown.map((item) => (
             <UpdateRow
               key={item.id}
@@ -106,18 +125,19 @@ export function Updates({ updates, openId, onToggle, onAct }: UpdatesProps) {
               onToggle={() => onToggle(openId === item.id ? null : item.id)}
               onAct={onAct}
             />
-          ))}
-        </ul>
+          )).flatMap((row, i) => (i > 0 ? [<ItemSeparator key={`sep-${i}`} />, row] : [row]))}
+        </ItemGroup>
       )}
 
       {archived.length > 0 && (
-        <button
-          type="button"
+        <Button
+          variant="link"
+          size="sm"
           onClick={() => setShowArchived((v) => !v)}
-          className="link-quiet mt-6 text-sm"
+          className="mt-4 h-auto px-0 text-muted-foreground"
         >
           {showArchived ? "Hide archived" : `Show archived (${archived.length})`}
-        </button>
+        </Button>
       )}
     </div>
   );

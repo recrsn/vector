@@ -4,6 +4,7 @@
 // runs this config once per view: VIEW=item, then VIEW=list.
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import { viteSingleFile } from "vite-plugin-singlefile";
 
@@ -14,6 +15,9 @@ if (!view || !VIEWS.includes(view)) {
 }
 
 export default defineConfig({
+  resolve: {
+    alias: { "@vector/ui": fileURLToPath(new URL("../ui/src", import.meta.url)) },
+  },
   plugins: [react(), tailwindcss(), viteSingleFile()],
   build: {
     outDir: "dist",

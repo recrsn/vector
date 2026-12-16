@@ -1,8 +1,12 @@
 import type { VectorItem } from "@vector/shared";
 import { ItemCard } from "@vector/ui/components/ItemCard.tsx";
 import { timeAgo } from "@vector/ui/lib/format.ts";
-import { byUrgency, needsYou, outcomeLabel, priority } from "@vector/ui/lib/items.ts";
-import { StrictMode, useState } from "react";
+import { Priority } from "@vector/ui/components/Priority.tsx";
+import { byUrgency, needsYou, outcomeLabel } from "@vector/ui/lib/items.ts";
+import { Button } from "@vector/ui/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@vector/ui/components/ui/collapsible";
+import { Item, ItemActions, ItemContent, ItemGroup, ItemSeparator, ItemTitle } from "@vector/ui/components/ui/item";
+import { Fragment, StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { act, hasItems, structured, useVectorView } from "./host.ts";
 import { Status } from "./Status.tsx";
@@ -43,34 +47,37 @@ function ListView() {
 
   return (
     <div className="p-4">
-      <p className="text-sm text-muted">{statusLine(items.length, waiting.length)}</p>
+      <p className="text-sm text-muted-foreground">{statusLine(items.length, waiting.length)}</p>
       {shown.length > 0 && (
-        <ul className="mt-3">
-          {shown.map((item) => {
+        <ItemGroup className="mt-2">
+          {shown.map((item, n) => {
             const open = openId === item.id;
             const active = needsYou(item);
-            const prio = active ? priority(item.severity) : null;
             return (
-              <li key={item.id} className="border-b border-line last:border-b-0">
-                <button
-                  type="button"
-                  aria-expanded={open}
-                  onClick={() => setOpenId(open ? null : item.id)}
-                  className="flex w-full items-baseline gap-3 py-2 text-left"
-                >
-                  <span className={`min-w-0 flex-1 truncate ${active ? "text-ink" : "text-ink-soft"}`}>
-                    {item.title}
-                  </span>
-                  {prio?.urgent ? (
-                    <span className="shrink-0 text-sm text-urgent">{prio.text}</span>
-                  ) : active ? null : (
-                    <span className="shrink-0 text-sm text-muted">
-                      {item.kind === "update" ? timeAgo(item.updatedAt) : outcomeLabel(item.status)}
-                    </span>
-                  )}
-                </button>
-                {open && (
-                  <div className="pb-4">
+              <Fragment key={item.id}>
+                {n > 0 && <ItemSeparator />}
+                <Collapsible open={open} onOpenChange={(o) => setOpenId(o ? item.id : null)} role="listitem">
+                  <CollapsibleTrigger asChild>
+                    <Item asChild size="sm" className="w-full rounded-md px-2 py-2 text-left hover:bg-accent/50">
+                      <button type="button">
+                        <ItemContent className="min-w-0">
+                          <ItemTitle className={`w-full ${active ? "" : "font-normal text-ink-soft"}`}>
+                            <span className="truncate">{item.title}</span>
+                          </ItemTitle>
+                        </ItemContent>
+                        <ItemActions>
+                          {active ? (
+                            <Priority severity={item.severity} />
+                          ) : (
+                            <span className="text-sm text-muted-foreground">
+                              {item.kind === "update" ? timeAgo(item.updatedAt) : outcomeLabel(item.status)}
+                            </span>
+                          )}
+                        </ItemActions>
+                      </button>
+                    </Item>
+                  </CollapsibleTrigger>
+                  <CollapsibleContent className="px-2 pb-4">
                     <ItemCard
                       key={item.id}
                       item={item}
@@ -83,17 +90,17 @@ function ListView() {
                         setOpenId(null);
                       }}
                     />
-                  </div>
-                )}
-              </li>
+                  </CollapsibleContent>
+                </Collapsible>
+              </Fragment>
             );
           })}
-        </ul>
+        </ItemGroup>
       )}
       {hidden > 0 && (
-        <button type="button" onClick={() => setShowAll(true)} className="link-quiet mt-3 text-sm">
+        <Button variant="link" size="sm" onClick={() => setShowAll(true)} className="mt-2 h-auto px-2 text-muted-foreground">
           Show {hidden} more
-        </button>
+        </Button>
       )}
     </div>
   );

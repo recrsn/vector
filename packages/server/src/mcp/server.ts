@@ -1105,7 +1105,7 @@ export class VectorMcpServer {
             ? { timedOut: waited.timedOut, resolution: waited.item.latestResolution }
             : {}),
           resourceUri: `vector://items/${item.id}`,
-          uiUrl: `${this.options.baseUrl}/?item=${item.id}`,
+          uiUrl: `${this.options.baseUrl}/items/${item.id}`,
           eventTypes: ["decision.resolved"],
         };
         return {
@@ -1125,7 +1125,7 @@ export class VectorMcpServer {
           occurrenceCount: item.occurrenceCount,
           deduplicated,
           resourceUri: `vector://items/${item.id}`,
-          uiUrl: `${this.options.baseUrl}/?item=${item.id}`,
+          uiUrl: `${this.options.baseUrl}/items/${item.id}`,
           eventTypes: ["alert.updated"],
         };
         return {
@@ -1144,7 +1144,7 @@ export class VectorMcpServer {
           status: item.status,
           deduplicated,
           resourceUri: `vector://items/${item.id}`,
-          uiUrl: `${this.options.baseUrl}/?view=updates&item=${item.id}`,
+          uiUrl: `${this.options.baseUrl}/updates/${item.id}`,
         };
         return {
           content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
