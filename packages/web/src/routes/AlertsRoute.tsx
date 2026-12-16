@@ -104,7 +104,8 @@ export function AlertsRoute() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (isTyping(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
+      // The answer questionnaire handles its own keys when it has focus.
+      if (e.defaultPrevented || isTyping(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
       if (document.querySelector('[role="dialog"]')) return;
       const idx = order.findIndex((a) => a.id === focus?.id);
       if (e.key === "j" || e.key === "k") {
@@ -117,7 +118,14 @@ export function AlertsRoute() {
         const target = document.querySelector<HTMLElement>(`[data-action-index="${Number(e.key) - 1}"]`);
         if (target) {
           e.preventDefault();
-          target.focus();
+          // An option in the questionnaire: pick it, as its own shortcut does.
+          const choice = target.matches("[data-slot=questionnaire-choice]")
+            ? target.querySelector<HTMLInputElement>("input")
+            : null;
+          if (choice) {
+            choice.focus();
+            choice.click();
+          } else target.focus();
         }
       } else if (e.key === "n") {
         const toggle = document.querySelector<HTMLElement>("[data-note-toggle]");

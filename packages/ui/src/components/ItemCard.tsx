@@ -1,6 +1,6 @@
 import type { ItemDetail, VectorItem } from "@vector/shared";
-import { AlertCircle, PencilLine } from "lucide-react";
-import { Fragment, useRef, useState } from "react";
+import { AlertCircle } from "lucide-react";
+import { type FormEvent, useRef, useState } from "react";
 import {
   actionsFor,
   answerAction,
@@ -16,10 +16,22 @@ import { Body, Links } from "./Body.tsx";
 import { Alert, AlertDescription } from "./ui/alert";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
-import { Checkbox } from "./ui/checkbox";
-import { Item, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemSeparator, ItemTitle } from "./ui/item";
-import { Kbd } from "./ui/kbd";
+import {
+  Questionnaire,
+  QuestionnaireChoice,
+  QuestionnaireChoiceDescription,
+  QuestionnaireChoices,
+  QuestionnaireDescription,
+  QuestionnaireError,
+  QuestionnaireInput,
+  QuestionnaireItem,
+  QuestionnaireSubmit,
+  QuestionnaireTitle,
+} from "./ui/questionnaire";
 import { Textarea } from "./ui/textarea";
+
+/** Form field name for the answer: the chosen option ids and any typed text. */
+const ANSWER = "answer";
 
 const TONE: Record<ItemAction["tone"], { variant: "default" | "outline" | "ghost"; className?: string }> = {
   primary: { variant: "default" },
@@ -43,7 +55,6 @@ export function ItemCard({ item, onAct, compact = false }: ItemCardProps) {
   const [note, setNote] = useState("");
   const [otherOpen, setOtherOpen] = useState(false);
   const [other, setOther] = useState("");
-  const [picked, setPicked] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -68,14 +79,23 @@ export function ItemCard({ item, onAct, compact = false }: ItemCardProps) {
     }
   };
 
-  const sendAnswer = (optionIds: string[]) =>
-    void run(answerAction(item, optionIds, other.trim() || undefined));
+  const sendAnswer = (optionIds: string[], answer?: string) =>
+    void run(answerAction(item, optionIds, answer?.trim() || undefined));
 
-  const togglePick = (id: string) =>
-    setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
-
-  const canSendMulti = picked.length > 0 || other.trim().length > 0;
-  let index = 0;
+  const hasOptions = isDecision && item.options.length > 0;
+  // The questionnaire posts every chosen option id and the typed answer
+  // under one name; anything that is not an option id is the typed answer.
+  const submitChoices = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const ids = new Set(item.options.map((o) => o.id));
+    const values = new FormData(e.currentTarget).getAll(ANSWER).map(String);
+    sendAnswer(
+      values.filter((v) => ids.has(v)),
+      values.filter((v) => !ids.has(v)).join("\n"),
+    );
+  };
+  // Digits 1–9 pick options (the questionnaire numbers them); actions follow.
+  let index = hasOptions ? item.options.length : 0;
 
   return (
     <article className="settle" aria-labelledby={`title-${item.id}`}>
@@ -100,93 +120,44 @@ export function ItemCard({ item, onAct, compact = false }: ItemCardProps) {
         <Outcome item={item} latest={latest} />
       )}
       {open ? (
-        <div className="mt-4">
-          {isDecision && item.options.length > 0 && (
-            <fieldset className="max-w-[68ch]">
-              <legend className="sr-only">
+        <AnswerForm withOptions={hasOptions} onSubmit={submitChoices}>
+          {hasOptions && (
+            <QuestionnaireItem name={ANSWER} multiple={item.multiSelect} required className="max-w-[68ch]">
+              <QuestionnaireTitle className="sr-only">
                 {item.multiSelect ? "Choose one or more" : "Choose one"}
-              </legend>
-              {item.multiSelect && (
-                <p className="mb-1.5 text-sm text-muted-foreground">Choose one or more.</p>
-              )}
-              <ItemGroup className="overflow-hidden rounded-lg border bg-card">
-                {item.options.map((opt, n) => {
-                  const i = index++;
-                  const content = (
-                    <ItemContent className="gap-0.5">
-                      <ItemTitle className={opt.style === "danger" ? "text-destructive" : undefined}>
-                        {opt.label}
-                        {opt.style === "primary" && (
-                          <Badge variant="secondary" className="px-1.5 py-0 text-[0.6875rem] font-normal text-primary">
-                            Recommended
-                          </Badge>
-                        )}
-                      </ItemTitle>
-                      {opt.description && <ItemDescription>{opt.description}</ItemDescription>}
-                    </ItemContent>
-                  );
-                  return (
-                    <Fragment key={opt.id}>
-                      {n > 0 && <ItemSeparator />}
-                      {item.multiSelect ? (
-                        <Item
-                          size="sm"
-                          className="cursor-pointer rounded-none hover:bg-accent/50 has-[[data-checked]]:bg-accent"
-                          render={<label />}
-                        >
-                          <ItemMedia className="self-start pt-0.5">
-                            <Checkbox
-                              data-action-index={i}
-                              checked={picked.includes(opt.id)}
-                              disabled={busy}
-                              onCheckedChange={() => togglePick(opt.id)}
-                            />
-                          </ItemMedia>
-                          {content}
-                        </Item>
-                      ) : (
-                        <Item
-                          size="sm"
-                          className="rounded-none text-left hover:bg-accent/50"
-                          render={<button
-                            type="button"
-                            data-action-index={i}
-                            disabled={busy}
-                            onClick={() => sendAnswer([opt.id])}
-                          />}
-                        >
-                          <ItemMedia className="w-4 self-start pt-0.5 text-xs text-muted-foreground tabular-nums">
-                            {i < 9 ? <Kbd>{i + 1}</Kbd> : null}
-                          </ItemMedia>
-                          {content}
-                        </Item>
+              </QuestionnaireTitle>
+              <QuestionnaireDescription>
+                {item.multiSelect ? "Choose one or more, or type your own answer." : "Choose one, or type your own answer."}
+              </QuestionnaireDescription>
+              <QuestionnaireChoices>
+                {item.options.map((opt, i) => (
+                  <QuestionnaireChoice key={opt.id} value={opt.id} data-action-index={i} disabled={busy}>
+                    <span
+                      className={`flex flex-wrap items-center gap-2 font-medium ${
+                        opt.style === "danger" ? "text-destructive" : ""
+                      }`}
+                    >
+                      {opt.label}
+                      {opt.style === "primary" && (
+                        <Badge variant="secondary">
+                          Recommended
+                        </Badge>
                       )}
-                    </Fragment>
-                  );
-                })}
-                <ItemSeparator />
-                <Item
-                  size="sm"
-                  className="rounded-none text-left text-muted-foreground hover:bg-accent/50 hover:text-foreground"
-                  render={<button
-                    type="button"
-                    data-other-toggle
-                    onClick={() => setOtherOpen((o) => !o)}
-                    aria-expanded={otherOpen}
-                  />}
-                >
-                  <ItemMedia className="w-4">
-                    <PencilLine />
-                  </ItemMedia>
-                  <ItemContent>
-                    <ItemTitle className="font-normal">Something else</ItemTitle>
-                  </ItemContent>
-                </Item>
-              </ItemGroup>
-            </fieldset>
+                    </span>
+                    {opt.description && <QuestionnaireChoiceDescription>{opt.description}</QuestionnaireChoiceDescription>}
+                  </QuestionnaireChoice>
+                ))}
+                <QuestionnaireInput
+                  aria-label="Your own answer"
+                  placeholder="Something else? Type it. It overrides any choice."
+                  disabled={busy}
+                />
+              </QuestionnaireChoices>
+              <QuestionnaireError />
+            </QuestionnaireItem>
           )}
 
-          {otherOpen && (
+          {otherOpen && !hasOptions && (
             <div className="mt-3 max-w-[68ch]">
               <label className="block">
                 <span className="text-sm text-muted-foreground">
@@ -201,25 +172,23 @@ export function ItemCard({ item, onAct, compact = false }: ItemCardProps) {
                     if (e.key === "Escape") (e.target as HTMLElement).blur();
                     if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && other.trim()) {
                       e.preventDefault();
-                      sendAnswer(item.multiSelect ? picked : []);
+                      sendAnswer([], other);
                     }
                   }}
                   className="mt-1.5 min-h-0"
                 />
               </label>
-              {!item.multiSelect && (
-                <Button size="sm" disabled={busy || !other.trim()} onClick={() => sendAnswer([])} className="mt-2">
-                  Send answer
-                </Button>
-              )}
+              <Button size="sm" disabled={busy || !other.trim()} onClick={() => sendAnswer([], other)} className="mt-2">
+                Send answer
+              </Button>
             </div>
           )}
 
           <div className="mt-3 flex flex-wrap items-center gap-1.5">
-            {isDecision && item.multiSelect && item.options.length > 0 && (
-              <Button size="sm" disabled={busy || !canSendMulti} onClick={() => sendAnswer(picked)}>
-                {picked.length > 1 ? `Send ${picked.length} choices` : "Send"}
-              </Button>
+            {hasOptions && (
+              <QuestionnaireSubmit size="sm" disabled={busy}>
+                Send
+              </QuestionnaireSubmit>
             )}
             {actions.map((action) => (
               <Button
@@ -282,12 +251,33 @@ export function ItemCard({ item, onAct, compact = false }: ItemCardProps) {
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           )}
-        </div>
+        </AnswerForm>
       ) : (
         <Outcome item={item} latest={latest} />
       )}
 
     </article>
+  );
+}
+
+/**
+ * Decisions with options answer through a questionnaire form: digits pick
+ * an option, Enter sends. Everything else needs no form.
+ */
+function AnswerForm({
+  withOptions,
+  onSubmit,
+  children,
+}: {
+  withOptions: boolean;
+  onSubmit: (e: FormEvent<HTMLFormElement>) => void;
+  children: React.ReactNode;
+}) {
+  if (!withOptions) return <div className="mt-4">{children}</div>;
+  return (
+    <Questionnaire shortcuts="numbers" onSubmit={onSubmit} className="mt-4 gap-0">
+      {children}
+    </Questionnaire>
   );
 }
 
