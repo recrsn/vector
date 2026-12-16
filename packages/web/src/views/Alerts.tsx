@@ -12,6 +12,7 @@ import type { ItemAction } from "@vector/ui/lib/actions.ts";
 import { timeAgo } from "@vector/ui/lib/format.ts";
 import { BellOff } from "lucide-react";
 import { BackBar, type PaneLayout } from "./Inbox.tsx";
+import { PageHeader } from "../components/PageHeader.tsx";
 
 export interface AlertGroups {
   firing: VectorItem[];
@@ -128,82 +129,76 @@ export function AlertsView({ groups, focus, layout, onSelect, onBack, onAct }: A
   const timeline = focus && "timeline" in focus ? focus.timeline : undefined;
 
   return (
-    <div className="flex flex-col gap-5 lg:grid lg:grid-cols-[minmax(17rem,21rem)_minmax(0,1fr)] lg:items-start lg:gap-6">
-      {layout !== "detail" && (
-        <aside aria-label="Alerts">
-          <div className="flex h-6 items-center px-3">
-            <p className="text-sm text-muted-foreground">
-              {firing === 0
-                ? "No alert is firing."
-                : firing === 1
-                  ? "One alert is firing."
-                  : `${firing} alerts are firing.`}
-            </p>
-          </div>
-          {sections.map((s, i) => (
-            <Section key={s.id} {...s} first={i === 0} focusId={focus?.id} onSelect={select} />
-          ))}
-          {groups.resolved.length > RESOLVED_VISIBLE && (
-            <Button
-              variant="link"
-              size="sm"
-              onClick={() => setAllResolved((v) => !v)}
-              className="mt-1 h-auto px-3 text-muted-foreground"
-            >
-              {allResolved ? "Show fewer" : `Show all ${groups.resolved.length} resolved`}
-            </Button>
-          )}
-          {layout === "list" && sections.length === 0 && (
-            <Empty className="settle border-0 p-6">
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <BellOff />
-                </EmptyMedia>
-                <EmptyTitle>No alerts yet.</EmptyTitle>
-                <EmptyDescription>
-                  Agents report alerts here. Each report adds to the alert's timeline.
-                </EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          )}
-        </aside>
-      )}
-
-      {layout === "detail" && <BackBar label="Alerts" onBack={onBack} />}
-      {(layout === "split" || (layout === "detail" && focus)) && (
-        <Card
-          role="region"
-          aria-label="Selected alert"
-          style={{ "--card-bg": "var(--card)" } as React.CSSProperties}
-          className="gap-0 py-5 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto"
-        >
-          <CardContent className="px-5">
-            {focus ? (
-              <>
-                <ItemCard key={focus.id} item={focus} onAct={onAct} />
-                {timeline && timeline.length > 0 && (
-                  <>
-                    <Separator className="my-5" />
-                    <AlertTimeline entries={timeline} />
-                  </>
-                )}
-              </>
-            ) : (
+    <>
+      {layout !== "detail" && <PageHeader title="Alerts">{firing > 0 && `${firing} firing`}</PageHeader>}
+      <div className="flex flex-col gap-5 lg:grid lg:grid-cols-[minmax(17rem,21rem)_minmax(0,1fr)] lg:items-start lg:gap-6">
+        {layout !== "detail" && (
+          <aside aria-label="Alerts">
+            {sections.map((s, i) => (
+              <Section key={s.id} {...s} first={i === 0} focusId={focus?.id} onSelect={select} />
+            ))}
+            {groups.resolved.length > RESOLVED_VISIBLE && (
+              <Button
+                variant="link"
+                size="sm"
+                onClick={() => setAllResolved((v) => !v)}
+                className="mt-1 h-auto px-3 text-muted-foreground"
+              >
+                {allResolved ? "Show fewer" : `Show all ${groups.resolved.length} resolved`}
+              </Button>
+            )}
+            {layout === "list" && sections.length === 0 && (
               <Empty className="settle border-0 p-6">
                 <EmptyHeader>
                   <EmptyMedia variant="icon">
                     <BellOff />
                   </EmptyMedia>
-                  <EmptyTitle>{sections.length === 0 ? "No alerts yet." : "Pick an alert."}</EmptyTitle>
+                  <EmptyTitle>No alerts yet.</EmptyTitle>
                   <EmptyDescription>
                     Agents report alerts here. Each report adds to the alert's timeline.
                   </EmptyDescription>
                 </EmptyHeader>
               </Empty>
             )}
-          </CardContent>
-        </Card>
-      )}
-    </div>
+          </aside>
+        )}
+
+        {layout === "detail" && <BackBar label="Alerts" onBack={onBack} />}
+        {(layout === "split" || (layout === "detail" && focus)) && (
+          <Card
+            role="region"
+            aria-label="Selected alert"
+            style={{ "--card-bg": "var(--card)" } as React.CSSProperties}
+            className="gap-0 py-5 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto"
+          >
+            <CardContent className="px-5">
+              {focus ? (
+                <>
+                  <ItemCard key={focus.id} item={focus} onAct={onAct} />
+                  {timeline && timeline.length > 0 && (
+                    <>
+                      <Separator className="my-5" />
+                      <AlertTimeline entries={timeline} />
+                    </>
+                  )}
+                </>
+              ) : (
+                <Empty className="settle border-0 p-6">
+                  <EmptyHeader>
+                    <EmptyMedia variant="icon">
+                      <BellOff />
+                    </EmptyMedia>
+                    <EmptyTitle>{sections.length === 0 ? "No alerts yet." : "Pick an alert."}</EmptyTitle>
+                    <EmptyDescription>
+                      Agents report alerts here. Each report adds to the alert's timeline.
+                    </EmptyDescription>
+                  </EmptyHeader>
+                </Empty>
+              )}
+            </CardContent>
+          </Card>
+        )}
+      </div>
+    </>
   );
 }

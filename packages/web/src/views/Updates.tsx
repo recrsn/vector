@@ -18,6 +18,7 @@ import { AlertCircle } from "lucide-react";
 import type { ItemAction } from "@vector/ui/lib/actions.ts";
 import { actionsFor } from "@vector/ui/lib/actions.ts";
 import { timeAgo } from "@vector/ui/lib/format.ts";
+import { PageHeader } from "../components/PageHeader.tsx";
 
 interface UpdatesProps {
   updates: VectorItem[];
@@ -102,26 +103,27 @@ export function Updates({ updates, openId, onToggle, onAct }: UpdatesProps) {
 
   return (
     <div className="settle">
-      <h1 className="font-display text-xl leading-tight font-semibold tracking-tight">Updates</h1>
-      <p className="mt-2 text-ink-soft">Progress your agents shared. Nothing here needs an answer.</p>
+      <PageHeader title="Updates">{open.length > 0 && `${open.length} new`}</PageHeader>
 
       {shown.length === 0 ? (
-        <Empty className="mt-6 border">
+        <Empty className="border">
           <EmptyHeader>
             <EmptyTitle>No new updates.</EmptyTitle>
           </EmptyHeader>
         </Empty>
       ) : (
-        <ItemGroup className="mt-5">
-          {shown.map((item) => (
-            <UpdateRow
-              key={item.id}
-              item={item}
-              open={openId === item.id}
-              onToggle={() => onToggle(openId === item.id ? null : item.id)}
-              onAct={onAct}
-            />
-          )).flatMap((row, i) => (i > 0 ? [<ItemSeparator key={`sep-${i}`} />, row] : [row]))}
+        <ItemGroup>
+          {shown
+            .map((item) => (
+              <UpdateRow
+                key={item.id}
+                item={item}
+                open={openId === item.id}
+                onToggle={() => onToggle(openId === item.id ? null : item.id)}
+                onAct={onAct}
+              />
+            ))
+            .flatMap((row, i) => (i > 0 ? [<ItemSeparator key={`sep-${i}`} />, row] : [row]))}
         </ItemGroup>
       )}
 

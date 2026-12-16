@@ -10,6 +10,7 @@ import { ArrowLeft, ChevronLeft, Inbox } from "lucide-react";
 import type { ItemAction } from "@vector/ui/lib/actions.ts";
 import { timeAgo } from "@vector/ui/lib/format.ts";
 import { Priority } from "@vector/ui/components/Priority.tsx";
+import { PageHeader } from "../components/PageHeader.tsx";
 
 /** Side by side on wide screens; one screen at a time (a stack) on narrow ones. */
 export type PaneLayout = "split" | "list" | "detail";
@@ -84,98 +85,90 @@ export function InboxView({ queue, held, focus, closed, layout, onSelect, onBack
   const empty = queue.length === 0 && held.length === 0;
   const select = onSelect;
 
-  const status = (
-    <p className="text-sm text-muted-foreground">
-      {queue.length === 0
-        ? "Nothing needs you."
-        : queue.length === 1
-          ? "One thing needs you."
-          : `${queue.length} things need you.`}
-    </p>
-  );
-
   return (
-    <div className="flex flex-col gap-5 lg:grid lg:grid-cols-[minmax(17rem,21rem)_minmax(0,1fr)] lg:items-start lg:gap-6">
-      {layout !== "detail" && (
-        <aside aria-label="Inbox">
-          <div className="flex h-6 items-center px-3">{status}</div>
-          {queue.length > 0 && (
-            <ItemGroup className="mt-1 gap-0.5">
-              {queue.map((item) => (
-                <Row key={item.id} item={item} selected={item.id === focus?.id} onSelect={select} />
-              ))}
-            </ItemGroup>
-          )}
-          {held.length > 0 && (
-            <section aria-labelledby="on-hold" className="mt-3">
-              <Separator className="mb-3" />
-              <h2 id="on-hold" className="px-3 text-xs font-medium tracking-wide text-muted-foreground uppercase">
-                On hold · {held.length}
-              </h2>
+    <>
+      {layout !== "detail" && <PageHeader title="Inbox">{queue.length > 0 && `${queue.length} waiting`}</PageHeader>}
+      <div className="flex flex-col gap-5 lg:grid lg:grid-cols-[minmax(17rem,21rem)_minmax(0,1fr)] lg:items-start lg:gap-6">
+        {layout !== "detail" && (
+          <aside aria-label="Inbox">
+            {queue.length > 0 && (
               <ItemGroup className="mt-1 gap-0.5">
-                {held.map((item) => (
+                {queue.map((item) => (
                   <Row key={item.id} item={item} selected={item.id === focus?.id} onSelect={select} />
                 ))}
               </ItemGroup>
-            </section>
-          )}
-          {layout === "list" && empty && (
-            <Empty className="settle border-0 p-6">
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <Inbox />
-                </EmptyMedia>
-                <EmptyTitle>Nothing needs you right now.</EmptyTitle>
-                <EmptyDescription>
-                  When an agent asks for a decision or an alert starts, it shows up in this list.
-                </EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          )}
-        </aside>
-      )}
-
-      {layout === "detail" && <BackBar label="Inbox" onBack={onBack} />}
-      {(layout === "split" || (layout === "detail" && focus)) && (
-        <Card
-          role="region"
-          aria-label="Selected item"
-          style={{ "--card-bg": "var(--card)" } as React.CSSProperties}
-          className="gap-0 py-5 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto"
-        >
-          <CardContent className="px-5">
-            {closed && layout === "split" && (
-              <Button variant="link" size="sm" onClick={onBack} className="mb-2 h-auto px-0 text-muted-foreground">
-                <ArrowLeft />
-                {queue.length > 0 ? "Go to the next item" : "Back to inbox"}
-              </Button>
             )}
-            {focus ? (
-              <>
-                <ItemCard key={focus.id} item={focus} onAct={onAct} />
-                {"timeline" in focus && focus.timeline && focus.timeline.length > 1 && (
-                  <>
-                    <Separator className="my-5" />
-                    <AlertTimeline entries={focus.timeline} />
-                  </>
-                )}
-              </>
-            ) : (
+            {held.length > 0 && (
+              <section aria-labelledby="on-hold" className="mt-3">
+                <Separator className="mb-3" />
+                <h2 id="on-hold" className="px-3 text-xs font-medium tracking-wide text-muted-foreground uppercase">
+                  On hold · {held.length}
+                </h2>
+                <ItemGroup className="mt-1 gap-0.5">
+                  {held.map((item) => (
+                    <Row key={item.id} item={item} selected={item.id === focus?.id} onSelect={select} />
+                  ))}
+                </ItemGroup>
+              </section>
+            )}
+            {layout === "list" && empty && (
               <Empty className="settle border-0 p-6">
                 <EmptyHeader>
                   <EmptyMedia variant="icon">
                     <Inbox />
                   </EmptyMedia>
-                  <EmptyTitle>{empty ? "Nothing needs you right now." : "Pick an item."}</EmptyTitle>
+                  <EmptyTitle>Nothing needs you right now.</EmptyTitle>
                   <EmptyDescription>
                     When an agent asks for a decision or an alert starts, it shows up in this list.
                   </EmptyDescription>
                 </EmptyHeader>
               </Empty>
             )}
-          </CardContent>
-        </Card>
-      )}
-    </div>
+          </aside>
+        )}
+
+        {layout === "detail" && <BackBar label="Inbox" onBack={onBack} />}
+        {(layout === "split" || (layout === "detail" && focus)) && (
+          <Card
+            role="region"
+            aria-label="Selected item"
+            style={{ "--card-bg": "var(--card)" } as React.CSSProperties}
+            className="gap-0 py-5 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto"
+          >
+            <CardContent className="px-5">
+              {closed && layout === "split" && (
+                <Button variant="link" size="sm" onClick={onBack} className="mb-2 h-auto px-0 text-muted-foreground">
+                  <ArrowLeft />
+                  {queue.length > 0 ? "Go to the next item" : "Back to inbox"}
+                </Button>
+              )}
+              {focus ? (
+                <>
+                  <ItemCard key={focus.id} item={focus} onAct={onAct} />
+                  {"timeline" in focus && focus.timeline && focus.timeline.length > 1 && (
+                    <>
+                      <Separator className="my-5" />
+                      <AlertTimeline entries={focus.timeline} />
+                    </>
+                  )}
+                </>
+              ) : (
+                <Empty className="settle border-0 p-6">
+                  <EmptyHeader>
+                    <EmptyMedia variant="icon">
+                      <Inbox />
+                    </EmptyMedia>
+                    <EmptyTitle>{empty ? "Nothing needs you right now." : "Pick an item."}</EmptyTitle>
+                    <EmptyDescription>
+                      When an agent asks for a decision or an alert starts, it shows up in this list.
+                    </EmptyDescription>
+                  </EmptyHeader>
+                </Empty>
+              )}
+            </CardContent>
+          </Card>
+        )}
+      </div>
+    </>
   );
 }
