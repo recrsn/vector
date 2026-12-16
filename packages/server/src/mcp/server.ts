@@ -81,8 +81,12 @@ const PollParamsSchema = z.object({
 const BODY_MD_DESCRIPTION =
   "Markdown context shown to the person. Supported: headings, paragraphs, **bold**, *italic*, ~~strike~~, `code`, fenced code blocks, bullet, numbered and task lists, block quotes, tables, horizontal rules and http(s)/mailto links. Raw HTML and images are shown as plain text.";
 
+const SUMMARY_DESCRIPTION =
+  "The lede, written like straight news. Answer the who, what, where, when, why and how that apply, in 40 words or fewer. Do not cram every fact in: put the rest in bodyMd.";
+
 const SERVER_INSTRUCTIONS = `Vector is where you ask the person for decisions and report alerts and updates.
-- When you need a human decision, call record_decision with a short title, a one-line summary, and bodyMd with the context the person needs to decide. Set a stable dedupeKey so retries do not create duplicates.
+- When you need a human decision, call record_decision with a short title, a summary, and bodyMd with the context the person needs to decide. Set a stable dedupeKey so retries do not create duplicates.
+- Write every summary like a news lede: answer the who, what, where, when, why and how that apply, in 40 words or fewer. Do not cram every fact in; put the rest in bodyMd.
 - Without options the person answers Approve or Deny. With options, give each a label and a one-sentence description; set multiSelect=true when more than one may apply. The person can always type their own answer instead.
 - An answer has resolution.action "approved", "denied", "held" or "answered". For "answered", read resolution.optionIds (the chosen options) and resolution.answer (the person's own words); either can be empty. When resolution.answer is set, it overrides any choice: do what it says.
 - If you cannot continue without the answer, pass waitSeconds (up to 55). If the result says timedOut=true, call wait_for_decision with the itemId and keep waiting; do not record the decision again.
@@ -126,7 +130,7 @@ const TOOL_DEFINITIONS = [
       required: ["title", "summary"],
       properties: {
         title: { type: "string", description: "Concise decision title" },
-        summary: { type: "string", description: "One-line scope and impact" },
+        summary: { type: "string", description: SUMMARY_DESCRIPTION },
         bodyMd: { type: "string", description: BODY_MD_DESCRIPTION },
         category: {
           type: "string",
@@ -201,7 +205,7 @@ const TOOL_DEFINITIONS = [
       required: ["title", "summary", "dedupeKey"],
       properties: {
         title: { type: "string" },
-        summary: { type: "string" },
+        summary: { type: "string", description: SUMMARY_DESCRIPTION },
         bodyMd: { type: "string", description: BODY_MD_DESCRIPTION },
         category: { type: "string" },
         severity: { type: "string", enum: ["P0", "P1", "P2", "info"] },
@@ -230,7 +234,7 @@ const TOOL_DEFINITIONS = [
       required: ["title", "summary"],
       properties: {
         title: { type: "string" },
-        summary: { type: "string" },
+        summary: { type: "string", description: SUMMARY_DESCRIPTION },
         bodyMd: { type: "string", description: BODY_MD_DESCRIPTION },
         category: { type: "string" },
         severity: { type: "string", enum: ["P0", "P1", "P2", "info"] },
@@ -317,7 +321,7 @@ const TOOL_DEFINITIONS = [
       properties: {
         itemId: { type: "string" },
         status: { type: "string" },
-        summary: { type: "string" },
+        summary: { type: "string", description: SUMMARY_DESCRIPTION },
         bodyMd: { type: "string", description: BODY_MD_DESCRIPTION },
         links: {
           type: "array",
