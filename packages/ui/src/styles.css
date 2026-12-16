@@ -21,8 +21,8 @@ IBM Plex Sans. Two additions are Vector's own:
 }
 
 @theme inline {
-  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-sans: var(--font-body);
+  --font-mono: var(--font-code);
   --font-heading: var(--font-sans);
   --font-display: var(--font-heading);
   --color-chart-5: var(--chart-5);
@@ -84,6 +84,8 @@ IBM Plex Sans. Two additions are Vector's own:
   --chart-4: oklch(0.508 0.118 165.612);
   --chart-5: oklch(0.432 0.095 166.913);
   --radius: 0.625rem;
+  --font-body: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --font-code: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   /* Zinc 700. */
   --ink-soft: oklch(0.37 0.013 285.805);
 }
