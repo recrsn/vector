@@ -158,7 +158,8 @@ export async function act(
           arguments: {
             itemId: item.id,
             action: intent.action,
-            optionId: intent.optionId,
+            optionIds: intent.optionIds,
+            answer: intent.answer,
             note,
             expectedRevision: item.revision,
           },

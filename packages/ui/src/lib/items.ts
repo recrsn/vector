@@ -55,6 +55,7 @@ export function describeOrigin(item: VectorItem, now = Date.now()): string {
 
 const OUTCOME: Partial<Record<ItemStatus, string>> = {
   approved: "Approved",
+  answered: "Answered",
   denied: "Denied",
   held: "On hold",
   withdrawn: "Withdrawn by the agent",

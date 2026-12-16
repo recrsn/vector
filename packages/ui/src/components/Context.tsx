@@ -1,5 +1,6 @@
 import type { ItemDetail, VectorItem } from "@vector/shared";
 import { clockTime, dayLabel, formatValue, humanize } from "../lib/format.ts";
+import { Markdown } from "./Markdown.tsx";
 
 function isDetail(item: VectorItem | ItemDetail): item is ItemDetail {
   return "events" in item;
@@ -10,22 +11,25 @@ function isDetail(item: VectorItem | ItemDetail): item is ItemDetail {
  * "More context" holds what helps a person decide.
  * "Technical details" holds identifiers and the event trail.
  */
-export function Context({ item }: { item: VectorItem | ItemDetail }) {
+export function Context({
+  item,
+  showBody = true,
+}: {
+  item: VectorItem | ItemDetail;
+  /** False when the card already shows the body above. */
+  showBody?: boolean;
+}) {
   const metadata = Object.entries(item.metadata);
-  const hasContext =
-    Boolean(item.bodyMd) || item.links.length > 0 || metadata.length > 0;
+  const body = showBody ? item.bodyMd : null;
+  const hasContext = Boolean(body) || item.links.length > 0 || metadata.length > 0;
 
   return (
-    <div className="mt-8 space-y-4">
+    <div className="mt-5 space-y-2.5">
       {hasContext && (
         <details className="disclosure">
           <summary data-context-toggle>More context</summary>
-          <div className="mt-4 space-y-6 border-l border-line pl-5">
-            {item.bodyMd && (
-              <p className="max-w-[62ch] whitespace-pre-wrap text-ink-soft">
-                {item.bodyMd}
-              </p>
-            )}
+          <div className="mt-3 space-y-4 border-l border-line pl-4">
+            {body && <Markdown source={body} className="max-w-[68ch]" />}
 
             {metadata.length > 0 && (
               <dl className="grid grid-cols-1 gap-x-8 gap-y-3 sm:grid-cols-[minmax(8rem,auto)_1fr]">
@@ -71,7 +75,7 @@ export function Context({ item }: { item: VectorItem | ItemDetail }) {
 
       <details className="disclosure">
         <summary>Technical details</summary>
-        <div className="mt-4 space-y-5 border-l border-line pl-5 text-sm">
+        <div className="mt-3 space-y-4 border-l border-line pl-4 text-sm">
           {isDetail(item) && item.events.length > 0 && (
             <ol className="space-y-2">
               {item.events.map((ev) => (

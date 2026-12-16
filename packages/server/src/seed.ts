@@ -8,8 +8,28 @@ export async function seedDemoData(store: VectorStore): Promise<void> {
     title: "EU Store Move — Turn On the New Job Scheduler",
     summary:
       "Move the EU store's nightly jobs to the new scheduler. The migrations are applied and the old jobs are paused.",
-    bodyMd:
-      "- Target: EU store (`eu-1`)\n- Scope: Set `NEW_SCHEDULER=true` on the jobs worker\n- Rollback: Revert the flag and deploy again",
+    bodyMd: [
+      "## What changes",
+      "",
+      "The EU store starts its own nightly jobs. Today one shared scheduler starts them for every store.",
+      "",
+      "- **Target:** EU store (`eu-1`)",
+      "- **Flag:** `NEW_SCHEDULER=true` on the jobs worker",
+      "- **Rollback:** revert the flag and deploy again (about 5 min)",
+      "",
+      "## Checks done",
+      "",
+      "- [x] Schema migrations applied",
+      "- [x] Old jobs paused",
+      "- [ ] Trial run of one job (starts after approval)",
+      "",
+      "| Signal | Before | Expected |",
+      "| --- | ---: | ---: |",
+      "| Job start delay p95 | 30 s | < 5 s |",
+      "| Duplicate runs / day | 2 | 0 |",
+      "",
+      "> Risk is low. The worst case is one late stock report, which the next run catches.",
+    ].join("\n"),
     category: "deploy",
     severity: "P1",
     source: "release-bot",
@@ -37,17 +57,19 @@ export async function seedDemoData(store: VectorStore): Promise<void> {
     options: [
       {
         id: "refund-and-resend",
-        label: "Refund & Resend Receipt",
+        label: "Refund and resend",
+        description: "Refunds the second charge, then sends the receipt once more. Settles the order now.",
         style: "primary",
       },
       {
         id: "dry-run-only",
-        label: "Dry-Run Count Only",
-        style: "neutral",
+        label: "Dry run only",
+        description: "Shows the charge that would be refunded. Changes nothing.",
       },
       {
         id: "deny",
-        label: "Deny & Escalate",
+        label: "Escalate to payments on-call",
+        description: "Leaves both charges in place and pages a person.",
         style: "danger",
       },
     ],
@@ -56,6 +78,23 @@ export async function seedDemoData(store: VectorStore): Promise<void> {
       eventId: "evt_demo_42",
       failedAttempts: 5,
     },
+  });
+
+  await store.recordDecision({
+    title: "Which stores get the new search first?",
+    summary: "Stage one of the search rollout. Pick one or more stores.",
+    bodyMd:
+      "Each store runs the new search for **2 hours** before the next stage. The US store has the most visitors, so it shows results fastest.",
+    category: "deploy",
+    severity: "P2",
+    source: "search-team",
+    dedupeKey: "demo:deploy:search-rollout-stores",
+    multiSelect: true,
+    options: [
+      { id: "us", label: "US store", description: "Most visitors. Fastest signal.", style: "primary" },
+      { id: "eu", label: "EU store", description: "Few visitors. Safest place to start." },
+      { id: "in", label: "India store", description: "New store. No baseline yet." },
+    ],
   });
 
   await store.recordDecision({

@@ -6,6 +6,8 @@ export interface LedgerEntry extends Resolution {
   itemKind: ItemKind;
   itemCategory: string;
   itemSource: string | null;
+  /** Labels of the chosen options. */
+  choices: string[];
 }
 
 async function readError(res: Response, fallback: string): Promise<Error> {
@@ -68,7 +70,8 @@ export async function act(
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
             action: intent.action,
-            optionId: intent.optionId,
+            optionIds: intent.optionIds,
+            answer: intent.answer,
             note,
             expectedRevision: item.revision,
           }),

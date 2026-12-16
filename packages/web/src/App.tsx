@@ -347,8 +347,8 @@ export function App() {
   ];
 
   return (
-    <div className="mx-auto min-h-screen max-w-[44rem] px-[max(1.5rem,env(safe-area-inset-left))] pb-[max(6rem,env(safe-area-inset-bottom))]">
-      <header className="flex items-center gap-6 pt-[max(2rem,env(safe-area-inset-top))] pb-12">
+    <div className="mx-auto min-h-screen max-w-[76rem] px-[max(1rem,env(safe-area-inset-left))] pb-[max(4rem,env(safe-area-inset-bottom))]">
+      <header className="flex items-center gap-5 pt-[max(1rem,env(safe-area-inset-top))] pb-5">
         <span className="font-display text-lg font-semibold tracking-tight">vector</span>
         <nav aria-label="Main" className="flex items-center gap-1">
           {tabs.map((tab) => {
@@ -359,7 +359,7 @@ export function App() {
                 type="button"
                 aria-current={active ? "page" : undefined}
                 onClick={() => go(tab.id)}
-                className={`rounded-lg px-3 py-1.5 text-[0.9375rem] transition-colors ${
+                className={`rounded-md px-2.5 py-1 text-sm transition-colors ${
                   active ? "bg-surface text-ink" : "text-muted hover:text-ink"
                 }`}
               >
@@ -385,14 +385,14 @@ export function App() {
 
       <main>
         {notice && (
-          <p role="status" className="settle -mt-6 mb-8 text-sm text-muted">
+          <p role="status" className="settle -mt-2 mb-4 text-sm text-muted">
             {notice}
           </p>
         )}
         {!loaded ? (
           offline ? (
-            <div className="settle mt-16">
-              <h1 className="font-display text-[1.75rem] leading-tight font-semibold tracking-tight">
+            <div className="settle mt-10">
+              <h1 className="font-display text-xl leading-tight font-semibold tracking-tight">
                 Vector is not reachable.
               </h1>
               <p className="mt-3 max-w-[52ch] text-ink-soft">
@@ -410,15 +410,18 @@ export function App() {
             onSelect={(id) => {
               setDone(null);
               setFocusId(id);
-              window.scrollTo({ top: 0 });
             }}
             onBack={() => setFocusId(null)}
             onAct={handleAct}
           />
         ) : view === "updates" ? (
-          <Updates updates={updates} openId={openUpdateId} onToggle={setOpenUpdateId} onAct={handleAct} />
+          <div className="max-w-[48rem]">
+            <Updates updates={updates} openId={openUpdateId} onToggle={setOpenUpdateId} onAct={handleAct} />
+          </div>
         ) : (
-          <History entries={ledger} onOpen={openItem} />
+          <div className="max-w-[48rem]">
+            <History entries={ledger} onOpen={openItem} />
+          </div>
         )}
       </main>
 

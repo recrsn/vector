@@ -8,7 +8,7 @@ import { act, hasItems, structured, useVectorView } from "./host.ts";
 import { Status } from "./Status.tsx";
 import "./styles.css";
 
-const VISIBLE = 6;
+const VISIBLE = 8;
 
 type Data = { items: VectorItem[] };
 
@@ -42,7 +42,7 @@ function ListView() {
   const hidden = ordered.length - shown.length;
 
   return (
-    <div className="p-5">
+    <div className="p-4">
       <p className="text-sm text-muted">{statusLine(items.length, waiting.length)}</p>
       {shown.length > 0 && (
         <ul className="mt-3">
@@ -56,7 +56,7 @@ function ListView() {
                   type="button"
                   aria-expanded={open}
                   onClick={() => setOpenId(open ? null : item.id)}
-                  className="flex w-full items-baseline gap-3 py-3 text-left"
+                  className="flex w-full items-baseline gap-3 py-2 text-left"
                 >
                   <span className={`min-w-0 flex-1 truncate ${active ? "text-ink" : "text-ink-soft"}`}>
                     {item.title}
@@ -70,7 +70,7 @@ function ListView() {
                   )}
                 </button>
                 {open && (
-                  <div className="pb-5">
+                  <div className="pb-4">
                     <ItemCard
                       key={item.id}
                       item={item}

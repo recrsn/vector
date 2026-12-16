@@ -85,6 +85,11 @@ function safeParseJson<T>(raw: string, fallback: T): T {
   }
 }
 
+/** Labels of the chosen options; ids that no longer exist are skipped. */
+function labelsFor(options: DecisionOption[], optionIds: string[]): string[] {
+  return optionIds.flatMap((id) => options.find((o) => o.id === id)?.label ?? []);
+}
+
 function mapItem(row: ItemRow): VectorItem {
   return {
     id: row.id,
@@ -101,6 +106,7 @@ function mapItem(row: ItemRow): VectorItem {
     source: row.source,
     links: safeParseJson<ItemLink[]>(row.links_json, []),
     options: safeParseJson<DecisionOption[]>(row.options_json, []),
+    multiSelect: row.multi_select === 1,
     metadata: safeParseJson<Metadata>(row.metadata_json, {}),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -113,7 +119,8 @@ function mapResolution(row: ResolutionRow): Resolution {
     id: row.id,
     itemId: row.item_id,
     action: row.action as Resolution["action"],
-    optionId: row.option_id,
+    optionIds: safeParseJson<string[]>(row.option_ids_json, []),
+    answer: row.answer,
     note: row.note,
     resolvedVia: row.resolved_via,
     metadata: safeParseJson<Metadata>(row.metadata_json, {}),
@@ -325,6 +332,12 @@ export class VectorStore {
           options_json: input.options
             ? JSON.stringify(input.options)
             : existing.options_json,
+          multi_select:
+            input.multiSelect === undefined
+              ? existing.multi_select
+              : input.multiSelect
+                ? 1
+                : 0,
           metadata_json: JSON.stringify(mergedMetadata),
           occurrence_count: existing.occurrence_count + 1,
           revision: existing.revision + 1,
@@ -365,6 +378,7 @@ export class VectorStore {
         source: input.source ?? null,
         links_json: JSON.stringify(input.links ?? []),
         options_json: JSON.stringify(input.options ?? []),
+        multi_select: input.multiSelect ? 1 : 0,
         metadata_json: JSON.stringify(input.metadata ?? {}),
         created_at: ts,
         updated_at: ts,
@@ -611,29 +625,45 @@ export class VectorStore {
     }
 
     const options = safeParseJson<DecisionOption[]>(existing.options_json, []);
-    if (input.action === "custom") {
-      if (!input.optionId) {
+    const answer = input.answer?.trim() || null;
+    const note = input.note?.trim() || null;
+    // Keep the decision's option order, whatever order the caller sent.
+    const requested = new Set(input.optionIds ?? []);
+    const optionIds = options.filter((o) => requested.has(o.id)).map((o) => o.id);
+    const unknown = [...requested].filter((id) => !optionIds.includes(id));
+
+    if (input.action === "answered") {
+      if (unknown.length > 0) {
         throw new VectorError(
-          "optionId is required when action is 'custom'",
+          `Unknown option id(s) ${unknown.map((id) => `'${id}'`).join(", ")} for decision ${input.itemId}`,
           "INVALID_OPTION",
           400,
         );
       }
-      if (
-        options.length > 0 &&
-        !options.some((opt) => opt.id === input.optionId)
-      ) {
+      if (optionIds.length === 0 && !answer) {
         throw new VectorError(
-          `Unknown optionId '${input.optionId}' for decision ${input.itemId}`,
+          "An 'answered' resolution needs optionIds, an answer, or both",
           "INVALID_OPTION",
           400,
         );
       }
+      if (optionIds.length > 1 && existing.multi_select !== 1) {
+        throw new VectorError(
+          `Decision ${input.itemId} allows one option; got ${optionIds.length}`,
+          "INVALID_OPTION",
+          400,
+        );
+      }
+    } else if (requested.size > 0 || answer) {
+      throw new VectorError(
+        `optionIds and answer go with action 'answered', not '${input.action}'`,
+        "INVALID_OPTION",
+        400,
+      );
     }
 
     const ts = nowIso();
-    const nextStatus: ItemStatus =
-      input.action === "custom" ? "approved" : input.action;
+    const nextStatus: ItemStatus = input.action;
 
     const updatedRow = await this.db
       .updateTable("items")
@@ -652,8 +682,9 @@ export class VectorStore {
         id: makeId("res"),
         item_id: existing.id,
         action: input.action,
-        option_id: input.optionId ?? null,
-        note: input.note?.trim() ? input.note.trim() : null,
+        option_ids_json: JSON.stringify(optionIds),
+        answer,
+        note,
         resolved_via: resolvedVia,
         metadata_json: JSON.stringify(input.metadata ?? {}),
         created_at: ts,
@@ -661,18 +692,18 @@ export class VectorStore {
       .returningAll()
       .executeTakeFirstOrThrow();
 
-    const label =
-      input.action === "custom" && input.optionId
-        ? `custom:${input.optionId}`
-        : input.action;
+    const choices = labelsFor(options, optionIds);
+    const parts = [...choices.map((c) => `"${c}"`), ...(answer ? [`own answer "${answer}"`] : [])];
+    const label = input.action === "answered" ? `answered ${parts.join(", ")}` : input.action;
 
     await this.appendItemEvent(
       existing.id,
       "decision.resolved",
-      `Resolved as ${label} via ${resolvedVia}${input.note ? ` — "${input.note.trim()}"` : ""}`,
+      `Resolved as ${label} via ${resolvedVia}${note ? ` — note "${note}"` : ""}`,
       {
         action: input.action,
-        optionId: input.optionId ?? null,
+        optionIds,
+        answer,
         resolvedVia,
       },
     );
@@ -683,7 +714,9 @@ export class VectorStore {
       itemId: item.id,
       category: item.category,
       action: resolution.action,
-      optionId: resolution.optionId,
+      optionIds: resolution.optionIds,
+      choices,
+      answer: resolution.answer,
       note: resolution.note,
       resolvedVia: resolution.resolvedVia,
       source: item.source,
@@ -752,7 +785,6 @@ export class VectorStore {
           id: makeId("res"),
           item_id: existing.id,
           action: nextStatus,
-          option_id: null,
           note: input.note?.trim() ? input.note.trim() : null,
           resolved_via: resolvedVia,
           metadata_json: "{}",
@@ -875,7 +907,7 @@ export class VectorStore {
 
   async listLedger(
     limit: number = 100,
-  ): Promise<Array<Resolution & { itemTitle: string; itemKind: VectorItem["kind"]; itemCategory: string; itemSource: string | null }>> {
+  ): Promise<Array<Resolution & { itemTitle: string; itemKind: VectorItem["kind"]; itemCategory: string; itemSource: string | null; choices: string[] }>> {
     const rows = await this.db
       .selectFrom("resolutions")
       .innerJoin("items", "items.id", "resolutions.item_id")
@@ -883,7 +915,8 @@ export class VectorStore {
         "resolutions.id",
         "resolutions.item_id",
         "resolutions.action",
-        "resolutions.option_id",
+        "resolutions.option_ids_json",
+        "resolutions.answer",
         "resolutions.note",
         "resolutions.resolved_via",
         "resolutions.metadata_json",
@@ -892,6 +925,7 @@ export class VectorStore {
         "items.kind as item_kind",
         "items.category as item_category",
         "items.source as item_source",
+        "items.options_json as item_options_json",
       ])
       .orderBy("resolutions.created_at", "desc")
       .limit(limit)
@@ -901,7 +935,8 @@ export class VectorStore {
       id: row.id,
       itemId: row.item_id,
       action: row.action as Resolution["action"],
-      optionId: row.option_id,
+      optionIds: safeParseJson<string[]>(row.option_ids_json, []),
+      answer: row.answer,
       note: row.note,
       resolvedVia: row.resolved_via,
       metadata: safeParseJson<Metadata>(row.metadata_json, {}),
@@ -910,6 +945,10 @@ export class VectorStore {
       itemKind: row.item_kind,
       itemCategory: row.item_category,
       itemSource: row.item_source,
+      choices: labelsFor(
+        safeParseJson<DecisionOption[]>(row.item_options_json, []),
+        safeParseJson<string[]>(row.option_ids_json, []),
+      ),
     }));
   }
 

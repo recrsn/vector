@@ -33,7 +33,7 @@ function UpdateRow({
         type="button"
         aria-expanded={open}
         onClick={onToggle}
-        className="flex w-full items-baseline gap-4 py-4 text-left"
+        className="flex w-full items-baseline gap-4 py-2.5 text-left"
       >
         <span className="min-w-0 flex-1">
           <span className={`block ${archived ? "text-muted" : "text-ink"}`}>{item.title}</span>
@@ -45,7 +45,7 @@ function UpdateRow({
       </button>
 
       {open && (
-        <div className="settle pb-6">
+        <div className="settle pb-4">
           <p className="max-w-[62ch] text-ink-soft">{item.summary}</p>
           {item.source && <p className="mt-2 text-sm text-muted">From {item.source}.</p>}
           <div className="mt-4 flex flex-wrap gap-2">
@@ -91,13 +91,13 @@ export function Updates({ updates, openId, onToggle, onAct }: UpdatesProps) {
 
   return (
     <div className="settle">
-      <h1 className="font-display text-[1.75rem] leading-tight font-semibold tracking-tight">Updates</h1>
+      <h1 className="font-display text-xl leading-tight font-semibold tracking-tight">Updates</h1>
       <p className="mt-2 text-ink-soft">Progress your agents shared. Nothing here needs an answer.</p>
 
       {shown.length === 0 ? (
-        <p className="mt-10 text-muted">No new updates.</p>
+        <p className="mt-6 text-muted">No new updates.</p>
       ) : (
-        <ul className="mt-8">
+        <ul className="mt-5">
           {shown.map((item) => (
             <UpdateRow
               key={item.id}

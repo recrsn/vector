@@ -5,8 +5,9 @@ export type ActionTone = "primary" | "neutral" | "danger" | "quiet";
 export type ActionIntent =
   | {
       type: "resolve";
-      action: "approved" | "denied" | "held" | "custom";
-      optionId?: string;
+      action: "approved" | "denied" | "held" | "answered";
+      optionIds?: string[];
+      answer?: string;
     }
   | { type: "status"; status: "acknowledged" | "resolved" | "silenced" | "archived" };
 
@@ -19,53 +20,77 @@ export interface ItemAction {
   intent: ActionIntent;
 }
 
-/** The actions a person can take on an item in its current state. */
-export function actionsFor(item: VectorItem): ItemAction[] {
-  if (item.kind === "decision") {
-    if (item.status !== "pending" && item.status !== "held") return [];
-    const actions: ItemAction[] = [];
-    if (item.options.length > 0) {
-      const hasPrimary = item.options.some((o) => o.style === "primary");
-      item.options.forEach((opt, i) => {
-        const tone: ActionTone =
-          opt.style ?? (!hasPrimary && i === 0 ? "primary" : "neutral");
-        actions.push({
-          id: `option:${opt.id}`,
-          label: opt.label,
-          doneLabel: `Chose “${opt.label}”`,
-          tone,
-          intent: { type: "resolve", action: "custom", optionId: opt.id },
-        });
-      });
-    } else {
-      actions.push(
-        {
-          id: "approve",
-          label: "Approve",
-          doneLabel: "Approved",
-          tone: "primary",
-          intent: { type: "resolve", action: "approved" },
-        },
-        {
-          id: "deny",
-          label: "Deny",
-          doneLabel: "Denied",
-          tone: "danger",
-          intent: { type: "resolve", action: "denied" },
-        },
-      );
-    }
-    if (item.status === "pending") {
-      actions.push({
-        id: "hold",
-        label: "Hold for later",
-        doneLabel: "Put on hold",
-        tone: "quiet",
-        intent: { type: "resolve", action: "held" },
-      });
-    }
-    return actions;
+/** A decision the person can still answer. */
+export function decisionOpen(item: VectorItem): boolean {
+  return item.kind === "decision" && (item.status === "pending" || item.status === "held");
+}
+
+/** Labels of the chosen options, in the decision's order. */
+export function choiceLabels(item: VectorItem, optionIds: string[]): string[] {
+  return item.options.filter((o) => optionIds.includes(o.id)).map((o) => o.label);
+}
+
+function quoteList(labels: string[]): string {
+  const q = labels.map((l) => `“${l}”`);
+  if (q.length <= 2) return q.join(" and ");
+  return `${q.slice(0, -1).join(", ")} and ${q.at(-1)}`;
+}
+
+/** A short sentence for an answer, e.g. Chose “Canary” and “Blue-green”. */
+export function describeAnswer(choices: string[], answer: string | null | undefined): string {
+  if (choices.length > 0) return `Chose ${quoteList(choices)}`;
+  if (answer) return "Answered in their own words";
+  return "Answered";
+}
+
+/** An action that sends an answer built by the decision controls. */
+export function answerAction(item: VectorItem, optionIds: string[], answer?: string): ItemAction {
+  return {
+    id: "answer",
+    label: "Send",
+    doneLabel: describeAnswer(choiceLabels(item, optionIds), answer),
+    tone: "primary",
+    intent: { type: "resolve", action: "answered", optionIds, answer },
+  };
+}
+
+/** Fixed decision actions: Approve and Deny when there are no options, and Hold. */
+export function decisionActions(item: VectorItem): ItemAction[] {
+  if (!decisionOpen(item)) return [];
+  const actions: ItemAction[] = [];
+  if (item.options.length === 0) {
+    actions.push(
+      {
+        id: "approve",
+        label: "Approve",
+        doneLabel: "Approved",
+        tone: "primary",
+        intent: { type: "resolve", action: "approved" },
+      },
+      {
+        id: "deny",
+        label: "Deny",
+        doneLabel: "Denied",
+        tone: "danger",
+        intent: { type: "resolve", action: "denied" },
+      },
+    );
   }
+  if (item.status === "pending") {
+    actions.push({
+      id: "hold",
+      label: "Hold for later",
+      doneLabel: "Put on hold",
+      tone: "quiet",
+      intent: { type: "resolve", action: "held" },
+    });
+  }
+  return actions;
+}
+
+/** The status actions a person can take on an alert or update. */
+export function actionsFor(item: VectorItem): ItemAction[] {
+  if (item.kind === "decision") return decisionActions(item);
 
   if (item.kind === "alert") {
     if (item.status === "resolved" || item.status === "silenced") return [];

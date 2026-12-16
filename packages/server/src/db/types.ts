@@ -15,6 +15,7 @@ export interface ItemsTable {
   source: string | null;
   links_json: string;
   options_json: string;
+  multi_select: Generated<number>;
   metadata_json: string;
   created_at: string;
   updated_at: string;
@@ -25,7 +26,8 @@ export interface ResolutionsTable {
   id: string;
   item_id: string;
   action: string;
-  option_id: string | null;
+  option_ids_json: Generated<string>;
+  answer: string | null;
   note: string | null;
   resolved_via: "ui" | "mcp";
   metadata_json: string;

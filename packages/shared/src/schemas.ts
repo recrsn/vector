@@ -10,6 +10,7 @@ export const DecisionStatusSchema = z.enum([
   "pending",
   "approved",
   "denied",
+  "answered",
   "held",
   "withdrawn",
 ]);
@@ -42,6 +43,8 @@ export type ItemLink = z.infer<typeof ItemLinkSchema>;
 export const DecisionOptionSchema = z.object({
   id: z.string().min(1).max(64),
   label: z.string().min(1).max(120),
+  /** One or two sentences on what this choice means or costs. */
+  description: z.string().min(1).max(400).optional(),
   style: z.enum(["primary", "danger", "neutral"]).optional(),
 });
 export type DecisionOption = z.infer<typeof DecisionOptionSchema>;
@@ -57,7 +60,15 @@ export const RecordDecisionInputSchema = z.object({
   severity: SeveritySchema.default("P2"),
   source: z.string().min(1).max(120).optional(),
   links: z.array(ItemLinkSchema).max(24).optional(),
-  options: z.array(DecisionOptionSchema).max(12).optional(),
+  options: z
+    .array(DecisionOptionSchema)
+    .max(12)
+    .refine((opts) => new Set(opts.map((o) => o.id)).size === opts.length, {
+      message: "Option ids must be unique",
+    })
+    .optional(),
+  /** The person may pick more than one option. */
+  multiSelect: z.boolean().optional(),
   metadata: MetadataSchema.optional(),
   dedupeKey: z.string().min(1).max(240).optional(),
   /** Block up to this many seconds for the person's answer. */
@@ -110,7 +121,7 @@ export const ResolutionActionSchema = z.enum([
   "approved",
   "denied",
   "held",
-  "custom",
+  "answered",
   "acknowledged",
   "resolved",
   "silenced",
@@ -120,8 +131,11 @@ export type ResolutionAction = z.infer<typeof ResolutionActionSchema>;
 
 export const ResolveDecisionInputSchema = z.object({
   itemId: z.string().min(1),
-  action: z.enum(["approved", "denied", "held", "custom"]),
-  optionId: z.string().min(1).max(64).optional(),
+  action: z.enum(["approved", "denied", "held", "answered"]),
+  /** Chosen option ids, for action "answered". */
+  optionIds: z.array(z.string().min(1).max(64)).max(12).optional(),
+  /** The person's own answer in free text, for action "answered". */
+  answer: z.string().max(4000).optional(),
   note: z.string().max(4000).optional(),
   expectedRevision: z.number().int().positive().optional(),
   metadata: MetadataSchema.optional(),
@@ -178,6 +192,7 @@ export interface VectorItem {
   source: string | null;
   links: ItemLink[];
   options: DecisionOption[];
+  multiSelect: boolean;
   metadata: Metadata;
   createdAt: string;
   updatedAt: string;
@@ -188,7 +203,10 @@ export interface Resolution {
   id: string;
   itemId: string;
   action: ResolutionAction;
-  optionId: string | null;
+  /** Chosen option ids, in the order of the decision's options. */
+  optionIds: string[];
+  /** The person's own answer in free text. */
+  answer: string | null;
   note: string | null;
   resolvedVia: ResolvedVia;
   metadata: Metadata;

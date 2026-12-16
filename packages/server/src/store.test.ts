@@ -81,17 +81,18 @@ describe("VectorStore (Kysely + bun:sqlite)", () => {
     const resolved = await store.resolveDecision(
       {
         itemId: item.id,
-        action: "custom",
-        optionId: "refund-and-resend",
+        action: "answered",
+        optionIds: ["refund-and-resend"],
         note: "Proceed after checking the order",
         expectedRevision: 1,
       },
       "ui",
     );
 
-    expect(resolved.item.status).toBe("approved");
+    expect(resolved.item.status).toBe("answered");
     expect(resolved.resolution.resolvedVia).toBe("ui");
-    expect(resolved.resolution.optionId).toBe("refund-and-resend");
+    expect(resolved.resolution.optionIds).toEqual(["refund-and-resend"]);
+    expect(resolved.resolution.answer).toBeNull();
     expect(resolved.mcpEvent.eventType).toBe("decision.resolved");
     expect(resolved.mcpEvent.cursor).toBeGreaterThan(0);
 
@@ -101,7 +102,73 @@ describe("VectorStore (Kysely + bun:sqlite)", () => {
       filter: { category: "billing" },
     });
     expect(polled.events).toHaveLength(1);
-    expect(polled.events[0]?.payload.optionId).toBe("refund-and-resend");
+    expect(polled.events[0]?.payload.optionIds).toEqual(["refund-and-resend"]);
+    expect(polled.events[0]?.payload.choices).toEqual(["Refund & Resend"]);
+  });
+
+  it("takes several choices on multi-select decisions, in option order", async () => {
+    const { item } = await store.recordDecision({
+      title: "Which regions get the canary?",
+      summary: "Pick the regions for stage one",
+      category: "deploy",
+      severity: "P2",
+      multiSelect: true,
+      options: [
+        { id: "us", label: "US", description: "Largest traffic" },
+        { id: "eu", label: "EU" },
+        { id: "ap", label: "AP" },
+      ],
+    });
+    expect(item.multiSelect).toBe(true);
+    expect(item.options[0]?.description).toBe("Largest traffic");
+
+    const res = await store.resolveDecision(
+      { itemId: item.id, action: "answered", optionIds: ["ap", "us"], answer: "  and skip ap-south  " },
+      "ui",
+    );
+    expect(res.resolution.optionIds).toEqual(["us", "ap"]);
+    expect(res.resolution.answer).toBe("and skip ap-south");
+    expect(res.mcpEvent.payload.choices).toEqual(["US", "AP"]);
+  });
+
+  it("accepts a free-text answer on any decision and rejects bad answers", async () => {
+    const plain = await store.recordDecision({
+      title: "Ship it?",
+      summary: "Release 4.2",
+      category: "deploy",
+      severity: "P2",
+    });
+    const own = await store.resolveDecision(
+      { itemId: plain.item.id, action: "answered", answer: "Ship on Monday instead" },
+      "ui",
+    );
+    expect(own.item.status).toBe("answered");
+    expect(own.resolution.optionIds).toEqual([]);
+    expect(own.resolution.answer).toBe("Ship on Monday instead");
+
+    const single = await store.recordDecision({
+      title: "Pick one",
+      summary: "Single choice",
+      category: "general",
+      severity: "P2",
+      options: [
+        { id: "a", label: "A" },
+        { id: "b", label: "B" },
+      ],
+    });
+    const bad = [
+      { action: "answered" as const },
+      { action: "answered" as const, answer: "   " },
+      { action: "answered" as const, optionIds: ["a", "b"] },
+      { action: "answered" as const, optionIds: ["zzz"] },
+      { action: "approved" as const, optionIds: ["a"] },
+      { action: "denied" as const, answer: "no" },
+    ];
+    for (const input of bad) {
+      await expect(
+        store.resolveDecision({ itemId: single.item.id, ...input }, "mcp"),
+      ).rejects.toThrow(VectorError);
+    }
   });
 
   it("deduplicates firing alerts and emits alert.updated when resolved", async () => {

@@ -267,6 +267,48 @@ describe("Vector Streamable HTTP MCP + Events + UI integration", () => {
     expect(sc.resolution.action).toBe("approved");
   });
 
+  it("records options with descriptions and multiSelect, and answers with optionIds and free text", async () => {
+    const init = await mcpCall("initialize", {});
+    const sessionId = init.sessionId;
+    const created = await mcpCall(
+      "tools/call",
+      {
+        name: "record_decision",
+        arguments: {
+          title: "Pick rollout regions",
+          summary: "Stage one",
+          bodyMd: "## Why\n\n| Region | Load |\n| --- | --- |\n| US | high |",
+          multiSelect: true,
+          options: [
+            { id: "us", label: "US", description: "Most traffic", style: "primary" },
+            { id: "eu", label: "EU" },
+          ],
+        },
+      },
+      sessionId,
+    );
+    const { item } = created.json.result?.structuredContent as {
+      item: { id: string; multiSelect: boolean; options: Array<{ description?: string }> };
+    };
+    expect(item.multiSelect).toBe(true);
+    expect(item.options[0]?.description).toBe("Most traffic");
+
+    const resolved = await mcpCall(
+      "tools/call",
+      {
+        name: "resolve_decision",
+        arguments: { itemId: item.id, action: "answered", optionIds: ["eu", "us"], answer: "EU first" },
+      },
+      sessionId,
+    );
+    const sc = resolved.json.result?.structuredContent as {
+      item: { status: string };
+      resolution: { action: string; optionIds: string[]; answer: string };
+    };
+    expect(sc.item.status).toBe("answered");
+    expect(sc.resolution).toMatchObject({ action: "answered", optionIds: ["us", "eu"], answer: "EU first" });
+  });
+
   it("blocks record_decision until the person answers when waitSeconds is set", async () => {
     const init = await mcpCall("initialize", {});
     expect(init.json.result?.instructions).toBeString();

@@ -1,4 +1,4 @@
-import type { Kysely, Migration, MigrationProvider } from "kysely";
+import { type Kysely, type Migration, type MigrationProvider, sql } from "kysely";
 
 const migration001Initial: Migration = {
   async up(db: Kysely<unknown>) {
@@ -130,10 +130,55 @@ const migration001Initial: Migration = {
   },
 };
 
+/**
+ * Flexible answers: options may carry descriptions, a decision may allow
+ * several choices, and every answer may hold free text.
+ * Option answers move from action "custom" (status "approved") to
+ * action and status "answered".
+ */
+const migration002FlexibleAnswers: Migration = {
+  async up(db: Kysely<unknown>) {
+    await db.schema
+      .alterTable("items")
+      .addColumn("multi_select", "integer", (col) => col.notNull().defaultTo(0))
+      .execute();
+    await db.schema
+      .alterTable("resolutions")
+      .addColumn("option_ids_json", "text", (col) => col.notNull().defaultTo("[]"))
+      .execute();
+    await db.schema.alterTable("resolutions").addColumn("answer", "text").execute();
+
+    await sql`UPDATE resolutions SET option_ids_json = json_array(option_id) WHERE option_id IS NOT NULL`.execute(db);
+    await sql`UPDATE resolutions SET action = 'answered' WHERE action = 'custom'`.execute(db);
+    await sql`
+      UPDATE items SET status = 'answered'
+      WHERE kind = 'decision' AND status = 'approved'
+        AND (
+          SELECT action FROM resolutions r
+          WHERE r.item_id = items.id
+          ORDER BY r.created_at DESC LIMIT 1
+        ) = 'answered'
+    `.execute(db);
+
+    await db.schema.alterTable("resolutions").dropColumn("option_id").execute();
+  },
+
+  async down(db: Kysely<unknown>) {
+    await db.schema.alterTable("resolutions").addColumn("option_id", "text").execute();
+    await sql`UPDATE resolutions SET option_id = json_extract(option_ids_json, '$[0]')`.execute(db);
+    await sql`UPDATE items SET status = 'approved' WHERE status = 'answered'`.execute(db);
+    await sql`UPDATE resolutions SET action = 'custom' WHERE action = 'answered'`.execute(db);
+    await db.schema.alterTable("resolutions").dropColumn("answer").execute();
+    await db.schema.alterTable("resolutions").dropColumn("option_ids_json").execute();
+    await db.schema.alterTable("items").dropColumn("multi_select").execute();
+  },
+};
+
 export const vectorMigrationProvider: MigrationProvider = {
   async getMigrations() {
     return {
       "001_initial": migration001Initial,
+      "002_flexible_answers": migration002FlexibleAnswers,
     };
   },
 };

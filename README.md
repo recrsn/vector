@@ -35,13 +35,19 @@ bun packages/server/src/index.ts --host 0.0.0.0 --port 4310
 ### Tools
 | Tool | Purpose |
 | --- | --- |
-| `record_decision` | Record/upsert a pending decision (`category`, `severity`, `links`, `options`, `metadata`, `dedupeKey`). Deploys, migrations, billing ops, and policy gates are all decisions with category + metadata. |
+| `record_decision` | Record/upsert a pending decision (`category`, `severity`, `bodyMd`, `links`, `options`, `multiSelect`, `metadata`, `dedupeKey`). See [Decisions](#decisions). |
 | `record_alert` | Record/update P0–P2 alerts (`firing` / `resolved`), automatically deduplicated by `dedupeKey`. |
 | `record_update` | Record milestones and FYI updates without interrupting pending decisions. |
 | `get_item` | Fetch full details, links, metadata, timeline, and latest resolution. |
 | `list_items` | Filter items by `kind`, `category`, `status`, `severity`, `source`, or `search`. |
 | `update_item` | Update status (`acknowledged`, `resolved`, `silenced`, `withdrawn`, `archived`), `links`, or `metadata`. |
-| `resolve_decision` | Approve, deny, hold, or pick a custom option on a pending decision. Gate access client-side per agent. |
+| `resolve_decision` | Answer a decision: `approved`, `denied`, `held`, or `answered` with `optionIds`, a free-text `answer`, or both. Gate access client-side per agent. |
+
+### Decisions
+- **Context.** `bodyMd` is limited markdown, shown under the summary: headings, paragraphs, bold, italic, strike, inline code, code blocks, bullet, numbered and task lists, quotes, tables, rules and http(s)/mailto links. Raw HTML and images show as plain text.
+- **Choices.** Without `options` the person answers Approve or Deny. Each option has an `id`, a short `label`, an optional one-sentence `description` and an optional `style` (`primary` marks the recommended one). Set `multiSelect: true` to let the person pick several.
+- **Own answer.** Every decision also offers "Something else": the person types an answer in their own words.
+- **Result.** `resolution.action` is `approved`, `denied`, `held` or `answered`. For `answered`, `resolution.optionIds` holds the chosen ids in option order and `resolution.answer` holds the free text; the `decision.resolved` event also carries `choices`, the chosen labels. A free-text answer overrides any choice. `resolution.note` is an optional comment on the answer.
 
 ### MCP Events (`io.modelcontextprotocol/events` — SEP-3415)
 - `events/list` — Catalogs `decision.resolved` and `alert.updated`.

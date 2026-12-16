@@ -78,8 +78,13 @@ const PollParamsSchema = z.object({
     .optional(),
 });
 
+const BODY_MD_DESCRIPTION =
+  "Markdown context shown to the person. Supported: headings, paragraphs, **bold**, *italic*, ~~strike~~, `code`, fenced code blocks, bullet, numbered and task lists, block quotes, tables, horizontal rules and http(s)/mailto links. Raw HTML and images are shown as plain text.";
+
 const SERVER_INSTRUCTIONS = `Vector is where you ask the person for decisions and report alerts and updates.
-- When you need a human decision, call record_decision with a short title, a one-line summary, and options if the answer is not approve/deny. Set a stable dedupeKey so retries do not create duplicates.
+- When you need a human decision, call record_decision with a short title, a one-line summary, and bodyMd with the context the person needs to decide. Set a stable dedupeKey so retries do not create duplicates.
+- Without options the person answers Approve or Deny. With options, give each a label and a one-sentence description; set multiSelect=true when more than one may apply. The person can always type their own answer instead.
+- An answer has resolution.action "approved", "denied", "held" or "answered". For "answered", read resolution.optionIds (the chosen options) and resolution.answer (the person's own words); either can be empty. When resolution.answer is set, it overrides any choice: do what it says.
 - If you cannot continue without the answer, pass waitSeconds (up to 55). If the result says timedOut=true, call wait_for_decision with the itemId and keep waiting; do not record the decision again.
 - An answer of "held" means the person deferred it; stop waiting and do other work, or check back later with wait_for_decision.
 - Read the person's note in resolution.note and follow it word for word.
@@ -109,7 +114,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "record_decision",
     description:
-      "Record or update a pending decision requiring approval or selection. Supports arbitrary category (e.g. deploy, billing, ops, policy), links, custom options, and structured metadata. Pass waitSeconds (max 55) to block until the person answers; if the result has timedOut=true, call wait_for_decision to keep waiting.",
+      "Ask the person for a decision. Without options they answer Approve or Deny; with options they pick one (or several when multiSelect is true). They can always reply in their own words instead, returned as resolution.answer. Put the full context in bodyMd. Pass waitSeconds (max 55) to block until the person answers; if the result has timedOut=true, call wait_for_decision to keep waiting.",
     _meta: {
       ui: {
         resourceUri: MCP_UI_RESOURCES.item,
@@ -121,7 +126,7 @@ const TOOL_DEFINITIONS = [
       properties: {
         title: { type: "string", description: "Concise decision title" },
         summary: { type: "string", description: "One-line scope and impact" },
-        bodyMd: { type: "string", description: "Optional markdown details" },
+        bodyMd: { type: "string", description: BODY_MD_DESCRIPTION },
         category: {
           type: "string",
           description: "Category tag (e.g. deploy, infra, billing, policy)",
@@ -144,17 +149,26 @@ const TOOL_DEFINITIONS = [
         },
         options: {
           type: "array",
+          maxItems: 12,
           description:
-            "Optional custom choices instead of default Approve/Deny/Hold",
+            "Choices instead of Approve/Deny. Put the recommended choice first and mark it style=primary. A free-text answer is always offered too; do not add an 'Other' option.",
           items: {
             type: "object",
             required: ["id", "label"],
             properties: {
-              id: { type: "string" },
-              label: { type: "string" },
+              id: { type: "string", description: "Stable id returned in resolution.optionIds" },
+              label: { type: "string", description: "Short choice, 1-5 words" },
+              description: {
+                type: "string",
+                description: "What this choice means or costs, one sentence",
+              },
               style: { type: "string", enum: ["primary", "danger", "neutral"] },
             },
           },
+        },
+        multiSelect: {
+          type: "boolean",
+          description: "Let the person pick more than one option",
         },
         metadata: {
           type: "object",
@@ -187,7 +201,7 @@ const TOOL_DEFINITIONS = [
       properties: {
         title: { type: "string" },
         summary: { type: "string" },
-        bodyMd: { type: "string" },
+        bodyMd: { type: "string", description: BODY_MD_DESCRIPTION },
         category: { type: "string" },
         severity: { type: "string", enum: ["P0", "P1", "P2", "info"] },
         state: { type: "string", enum: ["firing", "resolved"] },
@@ -216,7 +230,7 @@ const TOOL_DEFINITIONS = [
       properties: {
         title: { type: "string" },
         summary: { type: "string" },
-        bodyMd: { type: "string" },
+        bodyMd: { type: "string", description: BODY_MD_DESCRIPTION },
         category: { type: "string" },
         severity: { type: "string", enum: ["P0", "P1", "P2", "info"] },
         source: { type: "string" },
@@ -236,7 +250,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "wait_for_decision",
     description:
-      "Block until the person answers a decision (approved, denied, held, custom option) or the agent withdraws it, for up to timeoutSeconds (max 55). Returns the item with latestResolution, including the person's note. If timedOut is true, call again to keep waiting. Works without MCP Events support.",
+      "Block until the person answers a decision (approved, denied, held, or answered with options or free text) or the agent withdraws it, for up to timeoutSeconds (max 55). Returns the item with latestResolution, including chosen optionIds, the free-text answer and the note. If timedOut is true, call again to keep waiting. Works without MCP Events support.",
     _meta: {
       ui: {
         resourceUri: MCP_UI_RESOURCES.item,
@@ -303,7 +317,7 @@ const TOOL_DEFINITIONS = [
         itemId: { type: "string" },
         status: { type: "string" },
         summary: { type: "string" },
-        bodyMd: { type: "string" },
+        bodyMd: { type: "string", description: BODY_MD_DESCRIPTION },
         links: {
           type: "array",
           items: {
@@ -320,7 +334,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "resolve_decision",
     description:
-      "Approve, deny, hold, or pick a custom option on a pending decision. Permissions for calling this tool are enforced client-side per agent.",
+      "Answer a decision: approved, denied, held, or answered (with optionIds, a free-text answer, or both). Permissions for calling this tool are enforced client-side per agent.",
     _meta: {
       ui: {
         resourceUri: MCP_UI_RESOURCES.item,
@@ -331,8 +345,13 @@ const TOOL_DEFINITIONS = [
       required: ["itemId", "action"],
       properties: {
         itemId: { type: "string" },
-        action: { type: "string", enum: ["approved", "denied", "held", "custom"] },
-        optionId: { type: "string" },
+        action: { type: "string", enum: ["approved", "denied", "held", "answered"] },
+        optionIds: {
+          type: "array",
+          items: { type: "string" },
+          description: "Chosen option ids, for action answered",
+        },
+        answer: { type: "string", description: "Free-text answer, for action answered" },
         note: { type: "string" },
         expectedRevision: { type: "integer", minimum: 1 },
         metadata: { type: "object", additionalProperties: true },
@@ -345,7 +364,7 @@ const EVENT_CATALOG = [
   {
     name: "decision.resolved",
     description:
-      "Emitted when a pending decision is approved, denied, held, or resolved via custom option.",
+      "Emitted when a pending decision is approved, denied, held, or answered with options or free text.",
     deliveryModes: ["push", "poll", "webhook"],
     inputSchema: {
       type: "object",
@@ -353,7 +372,7 @@ const EVENT_CATALOG = [
         itemId: { type: "string" },
         category: { type: "string" },
         source: { type: "string" },
-        action: { type: "string", enum: ["approved", "denied", "held", "custom"] },
+        action: { type: "string", enum: ["approved", "denied", "held", "answered"] },
       },
     },
     payloadSchema: {
@@ -362,7 +381,9 @@ const EVENT_CATALOG = [
         itemId: { type: "string" },
         category: { type: "string" },
         action: { type: "string" },
-        optionId: { type: ["string", "null"] },
+        optionIds: { type: "array", items: { type: "string" } },
+        choices: { type: "array", items: { type: "string" }, description: "Labels of optionIds" },
+        answer: { type: ["string", "null"] },
         note: { type: ["string", "null"] },
         resolvedVia: { type: "string", enum: ["ui", "mcp"] },
         source: { type: ["string", "null"] },
