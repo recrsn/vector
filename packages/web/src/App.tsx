@@ -21,6 +21,8 @@ import { act, fetchActiveItems } from "./api.ts";
 import type { AppContext } from "./app-context.ts";
 import { isTyping } from "./lib/keys.ts";
 import { type Command, CommandMenu, ShortcutSheet } from "./components/Overlay.tsx";
+import { Toaster } from "@vector/ui/components/ui/sonner";
+import { toast } from "sonner";
 import {
   notificationsOn,
   notificationsSupported,
@@ -29,7 +31,6 @@ import {
   turnOffNotifications,
   turnOnNotifications,
 } from "./lib/notify.ts";
-import type { Done } from "./views/Inbox.tsx";
 
 type Theme = "system" | "light" | "dark";
 
@@ -56,7 +57,6 @@ export function Layout() {
   const [items, setItems] = useState<VectorItem[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [reloads, setReloads] = useState(0);
-  const [done, setDone] = useState<Done | null>(null);
   const [offline, setOffline] = useState(false);
   const [overlay, setOverlay] = useState<"commands" | "shortcuts" | null>(null);
   const [theme, setTheme] = useTheme();
@@ -147,13 +147,6 @@ export function Layout() {
     };
   }, []);
 
-  // The confirmation line fades by itself; clear it so the count returns.
-  useEffect(() => {
-    if (!done) return;
-    const timer = setTimeout(() => setDone(null), 5000);
-    return () => clearTimeout(timer);
-  }, [done]);
-
   const handleAct = useCallback(async (item: VectorItem, action: ItemAction, note?: string) => {
     try {
       await act(item, action.intent, note);
@@ -162,13 +155,12 @@ export function Layout() {
       throw err;
     }
     const next = await reloadRef.current();
-    setDone({ label: action.doneLabel, title: item.title, at: Date.now() });
+    toast.success(action.doneLabel, { description: item.title });
     return next;
   }, []);
 
   const openItem = useCallback(
     (item: VectorItem) => {
-      setDone(null);
       navigate(itemPath(item));
     },
     [navigate],
@@ -268,8 +260,6 @@ export function Layout() {
     held,
     updates,
     reloads,
-    done,
-    setDone,
     reload,
     act: handleAct,
   };
@@ -291,7 +281,7 @@ export function Layout() {
                       "h-8 flex-row gap-1.5 bg-transparent px-2 text-muted-foreground sm:px-3 data-active:bg-accent data-active:text-foreground",
                     )}
                     render={
-                      <NavLink to={tab.to} aria-current={active ? "page" : undefined} onClick={() => setDone(null)} />
+                      <NavLink to={tab.to} aria-current={active ? "page" : undefined} />
                     }
                   >
                     {tab.label}
@@ -357,6 +347,7 @@ export function Layout() {
       </main>
       <ScrollRestoration />
 
+      <Toaster theme={theme} position="bottom-center" mobileOffset={{ bottom: "max(16px, env(safe-area-inset-bottom))" }} />
       <CommandMenu
         open={overlay === "commands"}
         commands={commands}

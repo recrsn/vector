@@ -14,19 +14,12 @@ import { Priority } from "@vector/ui/components/Priority.tsx";
 /** Side by side on wide screens; one screen at a time (a stack) on narrow ones. */
 export type PaneLayout = "split" | "list" | "detail";
 
-export interface Done {
-  label: string;
-  title: string;
-  at: number;
-}
-
 interface InboxProps {
   queue: VectorItem[];
   held: VectorItem[];
   focus: VectorItem | ItemDetail | null;
   /** The item on screen is answered or closed, here or elsewhere. */
   closed: boolean;
-  done: Done | null;
   layout: PaneLayout;
   onSelect: (id: string) => void;
   onBack: () => void;
@@ -87,15 +80,11 @@ export function BackBar({ label, onBack }: { label: string; onBack: () => void }
  * Two panes: everything that waits on the person on the left, the chosen
  * item on the right. On narrow screens they are two screens in a stack.
  */
-export function InboxView({ queue, held, focus, closed, done, layout, onSelect, onBack, onAct }: InboxProps) {
+export function InboxView({ queue, held, focus, closed, layout, onSelect, onBack, onAct }: InboxProps) {
   const empty = queue.length === 0 && held.length === 0;
   const select = onSelect;
 
-  const status = done ? (
-    <p key={done.at} className="fade-out truncate text-sm text-muted-foreground">
-      {done.label}: {done.title}
-    </p>
-  ) : (
+  const status = (
     <p className="text-sm text-muted-foreground">
       {queue.length === 0
         ? "Nothing needs you."

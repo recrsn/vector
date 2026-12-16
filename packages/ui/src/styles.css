@@ -176,22 +176,8 @@ body {
   animation: settle 0.32s cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 
-@keyframes fade-out {
-  0%,
-  70% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 0;
-  }
-}
-.fade-out {
-  animation: fade-out 5s ease forwards;
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .settle,
-  .fade-out {
+  .settle {
     animation: none;
   }
 }

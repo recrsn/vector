@@ -11,7 +11,7 @@ import { Separator } from "@vector/ui/components/ui/separator";
 import type { ItemAction } from "@vector/ui/lib/actions.ts";
 import { timeAgo } from "@vector/ui/lib/format.ts";
 import { BellOff } from "lucide-react";
-import { BackBar, type Done, type PaneLayout } from "./Inbox.tsx";
+import { BackBar, type PaneLayout } from "./Inbox.tsx";
 
 export interface AlertGroups {
   firing: VectorItem[];
@@ -23,7 +23,6 @@ export interface AlertGroups {
 interface AlertsProps {
   groups: AlertGroups;
   focus: VectorItem | ItemDetail | null;
-  done: Done | null;
   layout: PaneLayout;
   onSelect: (id: string) => void;
   onBack: () => void;
@@ -114,7 +113,7 @@ function Section({
  * Every alert by status on the left; the chosen alert with its timeline on
  * the right. On narrow screens they are two screens in a stack.
  */
-export function AlertsView({ groups, focus, done, layout, onSelect, onBack, onAct }: AlertsProps) {
+export function AlertsView({ groups, focus, layout, onSelect, onBack, onAct }: AlertsProps) {
   const [allResolved, setAllResolved] = useState(false);
   const select = onSelect;
 
@@ -133,19 +132,13 @@ export function AlertsView({ groups, focus, done, layout, onSelect, onBack, onAc
       {layout !== "detail" && (
         <aside aria-label="Alerts">
           <div className="flex h-6 items-center px-3">
-            {done ? (
-              <p key={done.at} className="fade-out truncate text-sm text-muted-foreground">
-                {done.label}: {done.title}
-              </p>
-            ) : (
-              <p className="text-sm text-muted-foreground">
-                {firing === 0
-                  ? "No alert is firing."
-                  : firing === 1
-                    ? "One alert is firing."
-                    : `${firing} alerts are firing.`}
-              </p>
-            )}
+            <p className="text-sm text-muted-foreground">
+              {firing === 0
+                ? "No alert is firing."
+                : firing === 1
+                  ? "One alert is firing."
+                  : `${firing} alerts are firing.`}
+            </p>
           </div>
           {sections.map((s, i) => (
             <Section key={s.id} {...s} first={i === 0} focusId={focus?.id} onSelect={select} />

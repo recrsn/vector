@@ -16,7 +16,7 @@ import { InboxView } from "../views/Inbox.tsx";
 export function InboxRoute() {
   const { itemId } = useParams();
   const navigate = useNavigate();
-  const { items, queue, held, reloads, done, setDone, act } = useApp();
+  const { items, queue, held, reloads, act } = useApp();
   const [detail, setDetail] = useState<ItemDetail | null>(null);
   const wide = useWide();
   const stack = useStack("/");
@@ -58,11 +58,10 @@ export function InboxRoute() {
 
   const select = useCallback(
     (id: string) => {
-      setDone(null);
       if (wide) navigate(`/items/${id}`, { preventScrollReset: true });
       else stack.open(`/items/${id}`, Boolean(itemId));
     },
-    [wide, itemId, stack, navigate, setDone],
+    [wide, itemId, stack, navigate],
   );
 
   const onAct = useCallback(
@@ -113,7 +112,6 @@ export function InboxRoute() {
       held={held}
       focus={focus}
       closed={closed}
-      done={done}
       onSelect={select}
       layout={wide ? "split" : itemId ? "detail" : "list"}
       onBack={() => (wide ? navigate("/") : stack.back())}

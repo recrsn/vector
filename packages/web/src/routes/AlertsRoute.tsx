@@ -15,7 +15,7 @@ const newestFirst = (a: VectorItem, b: VectorItem) => b.updatedAt.localeCompare(
 export function AlertsRoute() {
   const { itemId } = useParams();
   const navigate = useNavigate();
-  const { reloads, done, setDone, act } = useApp();
+  const { reloads, act } = useApp();
   const [alerts, setAlerts] = useState<VectorItem[] | null>(null);
   const [detail, setDetail] = useState<ItemDetail | null>(null);
   const wide = useWide();
@@ -89,11 +89,10 @@ export function AlertsRoute() {
 
   const select = useCallback(
     (id: string) => {
-      setDone(null);
       if (wide) navigate(`/alerts/${id}`, { preventScrollReset: true });
       else stack.open(`/alerts/${id}`, Boolean(itemId));
     },
-    [wide, itemId, stack, navigate, setDone],
+    [wide, itemId, stack, navigate],
   );
 
   const onAct = useCallback(
@@ -137,7 +136,6 @@ export function AlertsRoute() {
     <AlertsView
       groups={groups}
       focus={focus}
-      done={done}
       layout={wide ? "split" : itemId ? "detail" : "list"}
       onSelect={select}
       onBack={stack.back}
