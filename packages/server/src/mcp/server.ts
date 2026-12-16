@@ -118,6 +118,7 @@ const MCP_UI_RESOURCE_META = {
 const TOOL_DEFINITIONS = [
   {
     name: "record_decision",
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     description:
       "Ask the person for a decision. Without options they answer Approve or Deny; with options they pick one (or several when multiSelect is true). They can always reply in their own words instead, returned as resolution.answer. Put the full context in bodyMd. Pass waitSeconds (max 55) to block until the person answers; if the result has timedOut=true, call wait_for_decision to keep waiting.",
     _meta: {
@@ -197,6 +198,7 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "record_alert",
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     description:
       "Record or update an alert. dedupeKey is the alert's identity: a repeat call with the same key updates that alert with the new data and adds a timeline entry. state 'resolved' resolves it; a later 'firing' report reopens it. Acknowledged and silenced alerts keep their status while they fire.",
     _meta: { ui: { resourceUri: MCP_UI_RESOURCES.item } },
@@ -226,6 +228,7 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "record_update",
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     description:
       "Record a milestone, status update, or FYI notice in the chronological feed without interrupting pending decisions.",
     _meta: { ui: { resourceUri: MCP_UI_RESOURCES.item } },
@@ -254,6 +257,7 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "wait_for_decision",
+    annotations: { readOnlyHint: true, openWorldHint: false },
     description:
       "Block until the person answers a decision (approved, denied, held, or answered with options or free text) or the agent withdraws it, for up to timeoutSeconds (max 55). Returns the item with latestResolution, including chosen optionIds, the free-text answer and the note. If timedOut is true, call again to keep waiting. Works without MCP Events support.",
     _meta: {
@@ -272,6 +276,7 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "get_item",
+    annotations: { readOnlyHint: true, openWorldHint: false },
     description:
       "Fetch full details, metadata, timeline, and latest resolution for an item by itemId or dedupeKey.",
     _meta: {
@@ -289,6 +294,7 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "list_items",
+    annotations: { readOnlyHint: true, openWorldHint: false },
     description:
       "List decisions, alerts, or updates filtered by kind, category, status, severity, source, or search text.",
     _meta: {
@@ -312,6 +318,7 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "update_item",
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     description:
       "Update an item's status (e.g. resolve/acknowledge an alert, withdraw an obsolete decision, archive an update), summary, bodyMd, links, or metadata. Alert changes add a timeline entry.",
     _meta: { ui: { resourceUri: MCP_UI_RESOURCES.item } },
@@ -338,6 +345,7 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "resolve_decision",
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     description:
       "Answer a decision: approved, denied, held, or answered (with optionIds, a free-text answer, or both). Permissions for calling this tool are enforced client-side per agent.",
     _meta: {

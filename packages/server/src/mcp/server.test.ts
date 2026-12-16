@@ -89,6 +89,12 @@ describe("Vector Streamable HTTP MCP + Events + UI integration", () => {
     }
     expect(viewOf("list_items")).toBe(MCP_UI_RESOURCES.list);
 
+    const readOnly = tools
+      .filter((t) => (t as { annotations?: { readOnlyHint?: boolean } }).annotations?.readOnlyHint)
+      .map((t) => t.name)
+      .sort();
+    expect(readOnly).toEqual(["get_item", "list_items", "wait_for_decision"]);
+
     const listed = await mcpCall("resources/list", {}, sessionId);
     const uris = ((listed.json.result?.resources ?? []) as Array<{ uri: string; mimeType: string }>)
       .filter((r) => r.mimeType === MCP_UI_MIME_TYPE)
