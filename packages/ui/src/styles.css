@@ -1,11 +1,9 @@
 /*
  * Vector design tokens: the shadcn preset b2Dd33yIy (style rhea, zinc base,
- * emerald theme, IBM Plex Sans). Two additions are Vector's own:
+ * emerald theme), with the system font stack in place of the preset's
+IBM Plex Sans. Two additions are Vector's own:
  * `ink-soft`, body text one step below foreground, and the dark variant,
  * which follows the system unless `data-theme` on <html> overrides it.
- *
- * The web app loads the font files; the single-file MCP views do not, so
- * they fall back to the system sans.
  */
 
 @import "tw-animate-css";
@@ -23,7 +21,8 @@
 }
 
 @theme inline {
-  --font-sans: "IBM Plex Sans Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --font-heading: var(--font-sans);
   --font-display: var(--font-heading);
   --color-chart-5: var(--chart-5);
