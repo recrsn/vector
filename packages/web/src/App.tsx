@@ -354,7 +354,7 @@ export function Layout() {
       </main>
       <ScrollRestoration />
 
-      <Toaster theme={theme} position="bottom-center" mobileOffset={{ bottom: "max(16px, env(safe-area-inset-bottom))" }} />
+      <Toaster theme={theme} position="top-right" mobileOffset={{ top: "max(16px, env(safe-area-inset-top))" }} />
       <CommandMenu
         open={overlay === "commands"}
         commands={commands}

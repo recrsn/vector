@@ -125,13 +125,21 @@ export function AlertsView({ groups, focus, layout, onSelect, onBack, onAct }: A
     { id: "resolved", title: "Resolved", items: resolved },
   ].filter((s) => s.items.length > 0);
   const firing = groups.firing.length;
+  // With nothing to show, one column: no empty detail pane beside an empty list.
+  const pane: PaneLayout = layout === "split" && !focus && sections.length === 0 ? "list" : layout;
   const timeline = focus && "timeline" in focus ? focus.timeline : undefined;
 
   return (
     <>
-      {layout !== "detail" && <PageHeader title="Alerts">{firing > 0 && `${firing} firing`}</PageHeader>}
-      <div className="flex flex-col gap-5 lg:grid lg:grid-cols-[minmax(17rem,21rem)_auto_minmax(0,1fr)] lg:items-start lg:gap-6">
-        {layout !== "detail" && (
+      {pane !== "detail" && <PageHeader title="Alerts">{firing > 0 && `${firing} firing`}</PageHeader>}
+      <div
+        className={
+          pane === "split"
+            ? "grid grid-cols-[minmax(17rem,21rem)_auto_minmax(0,1fr)] items-start gap-6"
+            : "flex flex-col gap-5"
+        }
+      >
+        {pane !== "detail" && (
           <aside
             aria-label="Alerts"
             className="lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto lg:[scrollbar-width:none] lg:[&::-webkit-scrollbar]:hidden"
@@ -149,7 +157,7 @@ export function AlertsView({ groups, focus, layout, onSelect, onBack, onAct }: A
                 {allResolved ? "Show fewer" : `Show all ${groups.resolved.length} resolved`}
               </Button>
             )}
-            {layout === "list" && sections.length === 0 && (
+            {pane === "list" && sections.length === 0 && (
               <Empty className="settle border-0 p-6">
                 <EmptyHeader>
                   <EmptyMedia variant="icon">
@@ -165,9 +173,9 @@ export function AlertsView({ groups, focus, layout, onSelect, onBack, onAct }: A
           </aside>
         )}
 
-        {layout === "detail" && <BackBar label="Alerts" onBack={onBack} />}
-        {layout === "split" && <Separator orientation="vertical" className="hidden self-stretch lg:block" />}
-        {(layout === "split" || (layout === "detail" && focus)) && (
+        {pane === "detail" && <BackBar label="Alerts" onBack={onBack} />}
+        {pane === "split" && <Separator orientation="vertical" className="hidden self-stretch lg:block" />}
+        {(pane === "split" || (pane === "detail" && focus)) && (
           <section aria-label="Selected alert">
             {focus ? (
               <>

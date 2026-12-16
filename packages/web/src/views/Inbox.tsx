@@ -82,13 +82,21 @@ export function BackBar({ label, onBack }: { label: string; onBack: () => void }
  */
 export function InboxView({ queue, held, focus, closed, layout, onSelect, onBack, onAct }: InboxProps) {
   const empty = queue.length === 0 && held.length === 0;
+  // With nothing to show, one column: no empty detail pane beside an empty list.
+  const pane: PaneLayout = layout === "split" && !focus && empty ? "list" : layout;
   const select = onSelect;
 
   return (
     <>
-      {layout !== "detail" && <PageHeader title="Inbox">{queue.length > 0 && `${queue.length} waiting`}</PageHeader>}
-      <div className="flex flex-col gap-5 lg:grid lg:grid-cols-[minmax(17rem,21rem)_auto_minmax(0,1fr)] lg:items-start lg:gap-6">
-        {layout !== "detail" && (
+      {pane !== "detail" && <PageHeader title="Inbox">{queue.length > 0 && `${queue.length} waiting`}</PageHeader>}
+      <div
+        className={
+          pane === "split"
+            ? "grid grid-cols-[minmax(17rem,21rem)_auto_minmax(0,1fr)] items-start gap-6"
+            : "flex flex-col gap-5"
+        }
+      >
+        {pane !== "detail" && (
           <aside
             aria-label="Inbox"
             className="lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto lg:[scrollbar-width:none] lg:[&::-webkit-scrollbar]:hidden"
@@ -113,7 +121,7 @@ export function InboxView({ queue, held, focus, closed, layout, onSelect, onBack
                 </ItemGroup>
               </section>
             )}
-            {layout === "list" && empty && (
+            {pane === "list" && empty && (
               <Empty className="settle border-0 p-6">
                 <EmptyHeader>
                   <EmptyMedia variant="icon">
@@ -129,11 +137,11 @@ export function InboxView({ queue, held, focus, closed, layout, onSelect, onBack
           </aside>
         )}
 
-        {layout === "detail" && <BackBar label="Inbox" onBack={onBack} />}
-        {layout === "split" && <Separator orientation="vertical" className="hidden self-stretch lg:block" />}
-        {(layout === "split" || (layout === "detail" && focus)) && (
+        {pane === "detail" && <BackBar label="Inbox" onBack={onBack} />}
+        {pane === "split" && <Separator orientation="vertical" className="hidden self-stretch lg:block" />}
+        {(pane === "split" || (pane === "detail" && focus)) && (
           <section aria-label="Selected item">
-            {closed && layout === "split" && (
+            {closed && pane === "split" && (
               <Button variant="link" size="sm" onClick={onBack} className="mb-2 h-auto px-0 text-muted-foreground">
                 <ArrowLeft />
                 {queue.length > 0 ? "Go to the next item" : "Back to inbox"}
