@@ -55,6 +55,7 @@ export function ItemCard({ item, onAct, compact = false }: ItemCardProps) {
   const [note, setNote] = useState("");
   const [otherOpen, setOtherOpen] = useState(false);
   const [other, setOther] = useState("");
+  const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -83,16 +84,22 @@ export function ItemCard({ item, onAct, compact = false }: ItemCardProps) {
     void run(answerAction(item, optionIds, answer?.trim() || undefined));
 
   const hasOptions = isDecision && item.options.length > 0;
-  // The questionnaire posts every chosen option id and the typed answer
-  // under one name; anything that is not an option id is the typed answer.
+  // Vector sends the checked options and the typed answer together. The
+  // questionnaire posts the typed answer only while it counts it as the
+  // selected answer, so the text comes from our own state.
   const submitChoices = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const ids = new Set(item.options.map((o) => o.id));
-    const values = new FormData(e.currentTarget).getAll(ANSWER).map(String);
-    sendAnswer(
-      values.filter((v) => ids.has(v)),
-      values.filter((v) => !ids.has(v)).join("\n"),
-    );
+    const chosen = new FormData(e.currentTarget)
+      .getAll(ANSWER)
+      .map(String)
+      .filter((v) => ids.has(v));
+    const answer = typed.trim();
+    if (chosen.length === 0 && !answer) {
+      setError("Choose an option or type an answer.");
+      return;
+    }
+    sendAnswer(chosen, answer);
   };
   // Digits 1–9 pick options (the questionnaire numbers them); actions follow.
   let index = hasOptions ? item.options.length : 0;
@@ -127,7 +134,9 @@ export function ItemCard({ item, onAct, compact = false }: ItemCardProps) {
                 {item.multiSelect ? "Choose one or more" : "Choose one"}
               </QuestionnaireTitle>
               <QuestionnaireDescription>
-                {item.multiSelect ? "Choose one or more, or type your own answer." : "Choose one, or type your own answer."}
+                {item.multiSelect
+                  ? "Choose one or more, or type your own answer."
+                  : "Choose one, or type your own answer."}
               </QuestionnaireDescription>
               <QuestionnaireChoices>
                 {item.options.map((opt, i) => (
@@ -138,17 +147,16 @@ export function ItemCard({ item, onAct, compact = false }: ItemCardProps) {
                       }`}
                     >
                       {opt.label}
-                      {opt.style === "primary" && (
-                        <Badge variant="secondary">
-                          Recommended
-                        </Badge>
-                      )}
+                      {opt.style === "primary" && <Badge variant="secondary">Recommended</Badge>}
                     </span>
-                    {opt.description && <QuestionnaireChoiceDescription>{opt.description}</QuestionnaireChoiceDescription>}
+                    {opt.description && (
+                      <QuestionnaireChoiceDescription>{opt.description}</QuestionnaireChoiceDescription>
+                    )}
                   </QuestionnaireChoice>
                 ))}
                 <QuestionnaireInput
                   aria-label="Your own answer"
+                  onChange={(e) => setTyped(e.target.value)}
                   placeholder="Something else? Type it. It overrides any choice."
                   disabled={busy}
                 />
@@ -255,7 +263,6 @@ export function ItemCard({ item, onAct, compact = false }: ItemCardProps) {
       ) : (
         <Outcome item={item} latest={latest} />
       )}
-
     </article>
   );
 }
@@ -275,19 +282,36 @@ function AnswerForm({
 }) {
   if (!withOptions) return <div className="mt-4">{children}</div>;
   return (
-    <Questionnaire shortcuts="numbers" onSubmit={onSubmit} className="mt-4 gap-0">
+    <Questionnaire
+      ref={dispatchSubmit}
+      shortcuts="numbers"
+      onSubmit={onSubmit}
+      onClickCapture={(e) => {
+        if (!(e.target instanceof Element) || !e.target.closest("button[type=submit]")) return;
+        e.preventDefault();
+        e.currentTarget.requestSubmit();
+      }}
+      className="mt-4 gap-0"
+    >
       {children}
     </Questionnaire>
   );
 }
 
-function Outcome({
-  item,
-  latest,
-}: {
-  item: VectorItem;
-  latest: ItemDetail["latestResolution"];
-}) {
+/**
+ * MCP hosts sandbox the view without allow-forms, which blocks a native
+ * form submission before its submit event fires. The answer never leaves
+ * the page, so fire the submit event directly; the questionnaire's own
+ * validation and our handler run as usual.
+ */
+function dispatchSubmit(form: HTMLFormElement | null) {
+  if (!form) return;
+  form.requestSubmit = () => {
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  };
+}
+
+function Outcome({ item, latest }: { item: VectorItem; latest: ItemDetail["latestResolution"] }) {
   const answered = item.status === "answered" && latest;
   const label = answered
     ? describeAnswer(choiceLabels(item, latest.optionIds), latest.answer)
