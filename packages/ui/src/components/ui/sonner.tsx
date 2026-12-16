@@ -1,8 +1,11 @@
+"use client"
+
 import { Toaster as Sonner, type ToasterProps } from "sonner"
 import { CircleCheckIcon, InfoIcon, TriangleAlertIcon, OctagonXIcon, Loader2Icon } from "lucide-react"
 
 // The app owns its theme, so it passes `theme` in; next-themes is not used.
 const Toaster = ({ theme = "system", ...props }: ToasterProps) => {
+
   return (
     <Sonner
       theme={theme}

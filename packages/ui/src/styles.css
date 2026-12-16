@@ -1,9 +1,15 @@
 /*
- * Vector design tokens, in shadcn/ui names.
- * Neutral greys, one ink-blue primary for the main action and the selected
- * row, and a brick red (destructive) for urgent items and destructive
- * choices. `ink-soft` is Vector's own: body text one step below foreground.
+ * Vector design tokens: the shadcn preset b2Dd33yIy (style rhea, zinc base,
+ * emerald theme, IBM Plex Sans). Two additions are Vector's own:
+ * `ink-soft`, body text one step below foreground, and the dark variant,
+ * which follows the system unless `data-theme` on <html> overrides it.
+ *
+ * The web app loads the font files; the single-file MCP views do not, so
+ * they fall back to the system sans.
  */
+
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
 
 @custom-variant dark {
   &:where([data-theme="dark"], [data-theme="dark"] *) {
@@ -17,139 +23,131 @@
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-card: var(--card);
-  --color-card-foreground: var(--card-foreground);
-  --color-popover: var(--popover);
-  --color-popover-foreground: var(--popover-foreground);
-  --color-primary: var(--primary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-secondary: var(--secondary);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-muted: var(--muted);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-accent: var(--accent);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-destructive: var(--destructive);
-  --color-border: var(--border);
-  --color-input: var(--input);
+  --font-sans: "IBM Plex Sans Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-heading: var(--font-sans);
+  --font-display: var(--font-heading);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
   --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --color-foreground: var(--foreground);
+  --color-background: var(--background);
   --color-ink-soft: var(--ink-soft);
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
-  --font-sans: var(--font-body);
-  --font-display: var(--font-rounded);
-  --font-mono: var(--font-code);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
 }
 
 :root {
-  --font-body: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
-  --font-rounded: ui-rounded, "SF Pro Rounded", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --font-code: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --radius: 0.5rem;
-
   color-scheme: light;
-  --background: #f5f6f8;
-  --foreground: #17191d;
-  --card: #ffffff;
-  --card-foreground: #17191d;
-  --popover: #ffffff;
-  --popover-foreground: #17191d;
-  --primary: #2f55d4;
-  --primary-foreground: #ffffff;
-  --secondary: #eef0f3;
-  --secondary-foreground: #17191d;
-  --muted: #eef0f3;
-  --muted-foreground: #646a75;
-  --accent: #eef0f3;
-  --accent-foreground: #17191d;
-  --destructive: #b3402f;
-  --border: #e0e3e8;
-  --input: #d5d9e0;
-  --ring: #2f55d4;
-  --ink-soft: #3a3f48;
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.141 0.005 285.823);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.141 0.005 285.823);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.141 0.005 285.823);
+  --primary: oklch(0.508 0.118 165.612);
+  --primary-foreground: oklch(0.979 0.021 166.113);
+  --secondary: oklch(0.967 0.001 286.375);
+  --secondary-foreground: oklch(0.21 0.006 285.885);
+  --muted: oklch(0.967 0.001 286.375);
+  --muted-foreground: oklch(0.552 0.016 285.938);
+  --accent: oklch(0.967 0.001 286.375);
+  --accent-foreground: oklch(0.21 0.006 285.885);
+  --destructive: oklch(0.577 0.245 27.325);
+  --border: oklch(0.92 0.004 286.32);
+  --input: oklch(0.92 0.004 286.32);
+  --ring: oklch(0.705 0.015 286.067);
+  --chart-1: oklch(0.845 0.143 164.978);
+  --chart-2: oklch(0.696 0.17 162.48);
+  --chart-3: oklch(0.596 0.145 163.225);
+  --chart-4: oklch(0.508 0.118 165.612);
+  --chart-5: oklch(0.432 0.095 166.913);
+  --radius: 0.625rem;
+  /* Zinc 700. */
+  --ink-soft: oklch(0.37 0.013 285.805);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --background: #121316;
-    --foreground: #e7e9ed;
-    --card: #1a1c20;
-    --card-foreground: #e7e9ed;
-    --popover: #1a1c20;
-    --popover-foreground: #e7e9ed;
-    --primary: #8ea8ff;
-    --primary-foreground: #0c1230;
-    --secondary: #24272c;
-    --secondary-foreground: #e7e9ed;
-    --muted: #24272c;
-    --muted-foreground: #8d939e;
-    --accent: #24272c;
-    --accent-foreground: #e7e9ed;
-    --destructive: #ef9a8a;
-    --border: #2a2d33;
-    --input: #33373e;
-    --ring: #8ea8ff;
-    --ink-soft: #c4c8d0;
+    --background: oklch(0.141 0.005 285.823);
+    --foreground: oklch(0.985 0 0);
+    --card: oklch(0.21 0.006 285.885);
+    --card-foreground: oklch(0.985 0 0);
+    --popover: oklch(0.21 0.006 285.885);
+    --popover-foreground: oklch(0.985 0 0);
+    --primary: oklch(0.432 0.095 166.913);
+    --primary-foreground: oklch(0.979 0.021 166.113);
+    --secondary: oklch(0.274 0.006 286.033);
+    --secondary-foreground: oklch(0.985 0 0);
+    --muted: oklch(0.274 0.006 286.033);
+    --muted-foreground: oklch(0.705 0.015 286.067);
+    --accent: oklch(0.274 0.006 286.033);
+    --accent-foreground: oklch(0.985 0 0);
+    --destructive: oklch(0.704 0.191 22.216);
+    --border: oklch(1 0 0 / 10%);
+    --input: oklch(1 0 0 / 15%);
+    --ring: oklch(0.552 0.016 285.938);
+    /* Zinc 300. */
+    --ink-soft: oklch(0.871 0.006 286.286);
   }
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --background: #121316;
-  --foreground: #e7e9ed;
-  --card: #1a1c20;
-  --card-foreground: #e7e9ed;
-  --popover: #1a1c20;
-  --popover-foreground: #e7e9ed;
-  --primary: #8ea8ff;
-  --primary-foreground: #0c1230;
-  --secondary: #24272c;
-  --secondary-foreground: #e7e9ed;
-  --muted: #24272c;
-  --muted-foreground: #8d939e;
-  --accent: #24272c;
-  --accent-foreground: #e7e9ed;
-  --destructive: #ef9a8a;
-  --border: #2a2d33;
-  --input: #33373e;
-  --ring: #8ea8ff;
-  --ink-soft: #c4c8d0;
+  --background: oklch(0.141 0.005 285.823);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.21 0.006 285.885);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.21 0.006 285.885);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.432 0.095 166.913);
+  --primary-foreground: oklch(0.979 0.021 166.113);
+  --secondary: oklch(0.274 0.006 286.033);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.274 0.006 286.033);
+  --muted-foreground: oklch(0.705 0.015 286.067);
+  --accent: oklch(0.274 0.006 286.033);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.552 0.016 285.938);
+  --ink-soft: oklch(0.871 0.006 286.286);
 }
 
 @layer base {
   * {
-    border-color: var(--border);
+    @apply border-border outline-ring/50;
   }
-}
-
-html {
-  background: var(--background);
-}
-
-body {
-  margin: 0;
-  background: var(--background);
-  color: var(--foreground);
-  font-family: var(--font-body);
-  font-size: 14px;
-  line-height: 1.55;
-  -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
-}
-
-::selection {
-  background: color-mix(in oklab, var(--primary) 25%, transparent);
-}
-
-:focus-visible:not(input, textarea) {
-  outline: 2px solid var(--primary);
-  outline-offset: 3px;
-  border-radius: 6px;
+  body {
+    @apply bg-background text-foreground antialiased;
+  }
+  html {
+    @apply bg-background font-sans;
+  }
 }
 
 @layer components {
@@ -162,7 +160,6 @@ body {
   .md-link:hover {
     text-decoration-color: currentColor;
   }
-
 }
 
 /* The one orchestrated moment: the next item settles into place. */

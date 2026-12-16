@@ -1,12 +1,12 @@
 {
   "$schema": "https://ui.shadcn.com/schema.json",
-  "style": "base-vega",
+  "style": "base-rhea",
   "rsc": false,
   "tsx": true,
   "tailwind": {
     "config": "",
     "css": "src/styles.css",
-    "baseColor": "neutral",
+    "baseColor": "zinc",
     "cssVariables": true
   },
   "iconLibrary": "lucide",
@@ -16,5 +16,7 @@
     "utils": "cn",
     "lib": "@vector/ui/lib",
     "hooks": "@vector/ui/hooks"
-  }
+  },
+  "menuColor": "default",
+  "menuAccent": "subtle"
 }
