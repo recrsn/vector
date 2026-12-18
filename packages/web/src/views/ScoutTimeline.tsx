@@ -29,7 +29,6 @@ function headline(e: ScoutTimelineEvent, scoutName: string): { icon: ReactNode; 
       const live = r.status === "running" || r.status === "queued";
       const facts = [
         runDuration(r.startedAt, r.finishedAt),
-        r.costUsd != null ? `$${r.costUsd.toFixed(2)}` : null,
         r.outputs.itemIds.length ? `${r.outputs.itemIds.length} reported` : null,
       ].filter(Boolean);
       return {

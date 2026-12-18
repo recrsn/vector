@@ -42,7 +42,6 @@ export function ScoutRunRoute() {
     `Started ${run.trigger.kind === "manual" ? "by hand" : `by ${run.trigger.kind}`}`,
     run.startedAt ? when(run.startedAt) : `Queued ${when(run.queuedAt)}`,
     run.numTurns != null ? `${run.numTurns} turns` : null,
-    run.costUsd != null ? `$${run.costUsd.toFixed(3)}` : null,
   ].filter(Boolean);
 
   return (

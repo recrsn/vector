@@ -151,7 +151,6 @@ function RunCard({ scoutName, runId }: { scoutName: string | null; runId: string
       <div className="flex items-center gap-2 text-sm font-medium">
         {!done ? <Spinner className="text-primary" /> : ok ? <CircleCheck className="size-4 text-primary" /> : <CircleAlert className="size-4 text-destructive" />}
         {!run ? "Test run" : !done ? "Test run in progress" : ok ? "Test run finished" : `Test run ${run.status}`}
-        {run?.costUsd != null && <span className="ml-auto text-xs font-normal text-muted-foreground tabular-nums">${run.costUsd.toFixed(2)}</span>}
       </div>
       {!done && run && <RunActivity log={run.log.slice(-6)} active />}
       {done && run?.error && <p className="text-sm whitespace-pre-wrap text-destructive">{run.error}</p>}
@@ -384,10 +383,7 @@ export function ScoutConversation({
               }}
               className="max-h-48"
             />
-            <InputGroupAddon align="block-end" className="justify-between">
-              <span className="text-xs text-muted-foreground tabular-nums">
-                {thread && thread.costUsd > 0 ? `$${thread.costUsd.toFixed(2)} so far` : ""}
-              </span>
+            <InputGroupAddon align="block-end" className="justify-end">
               {running ? (
                 <InputGroupButton size="icon-sm" variant="outline" aria-label="Stop Claude" onClick={() => void onStop()}>
                   <Square />

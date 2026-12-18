@@ -59,9 +59,6 @@ export function ScoutChat({ scout }: { scout: Scout }) {
           panelHeader={
             <div className="flex items-center gap-2 border-b px-4 py-2">
               <span className="text-sm font-medium">Claude</span>
-              {thread && thread.costUsd > 0 && (
-                <span className="text-xs text-muted-foreground tabular-nums">${thread.costUsd.toFixed(2)} so far</span>
-              )}
               <Link
                 to={`/scouts/${scout.name}/setup`}
                 className="ml-auto text-xs text-muted-foreground hover:text-foreground hover:underline"
