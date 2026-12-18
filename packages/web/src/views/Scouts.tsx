@@ -5,15 +5,14 @@ import { Badge } from "@vector/ui/components/ui/badge";
 import { Button } from "@vector/ui/components/ui/button";
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@vector/ui/components/ui/item";
 import { Separator } from "@vector/ui/components/ui/separator";
-import { Switch } from "@vector/ui/components/ui/switch";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@vector/ui/components/ui/tabs";
 import { Textarea } from "@vector/ui/components/ui/textarea";
 import { clockTime, dayLabel, timeAgo } from "@vector/ui/lib/format.ts";
-import { ChevronDown, ChevronRight, MessageSquare, Pencil, Play, Plus, Settings2, Square, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, MessageSquare, Pause, Pencil, Play, Power, Plus, Settings2, Square, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { PageHeader } from "../components/PageHeader.tsx";
 import { BackBar, type PaneLayout } from "./Inbox.tsx";
+import { RunActivity } from "./RunActivity.tsx";
 import { ScoutChat } from "./ScoutChat.tsx";
 
 export function triggerLabel(t: ScoutTrigger): string {
@@ -179,32 +178,12 @@ function RunRow({
               ))}
             </p>
           )}
-          <details open={active}>
-            <summary className="cursor-pointer text-xs font-medium text-muted-foreground">
-              Activity log{detail ? ` · ${detail.log.length}` : ""}
-            </summary>
-            <ol className="mt-2 grid gap-1 font-mono text-xs">
-              {(detail?.log ?? []).map((entry, i) => (
-                <li key={i} className="grid grid-cols-[4.5rem_1fr] gap-2">
-                  <span className="text-muted-foreground tabular-nums">{clockTime(entry.at)}</span>
-                  <span
-                    className={`break-words whitespace-pre-wrap ${
-                      entry.type === "error"
-                        ? "text-destructive"
-                        : entry.type === "tool"
-                          ? "text-primary"
-                          : entry.type === "system"
-                            ? "text-muted-foreground"
-                            : "text-ink-soft"
-                    }`}
-                  >
-                    {entry.type === "tool" ? `→ ${entry.text}` : entry.text}
-                  </span>
-                </li>
-              ))}
-              {detail && detail.log.length === 0 && <li className="text-muted-foreground">Nothing yet.</li>}
-            </ol>
-          </details>
+          {(detail || active) && (
+            <section className="grid gap-2">
+              <h4 className="text-xs font-medium text-muted-foreground">Activity</h4>
+              <RunActivity log={detail?.log ?? []} active={active} hide={run.resultText} />
+            </section>
+          )}
           <p className="text-xs text-muted-foreground">
             Run <span className="font-mono">{run.id}</span> of {scout.name}
           </p>
@@ -261,51 +240,6 @@ function Notebook({ scout, onSave }: { scout: ScoutDetail; onSave: (bodyMd: stri
   );
 }
 
-function SettingsTab({ scout }: { scout: ScoutDetail }) {
-  const triggerUrl = `${window.location.origin}/api/scouts/${scout.name}/trigger`;
-  const hasWebhook = scout.triggers.some((t) => t.kind === "webhook");
-  const row = (label: string, value: React.ReactNode) => (
-    <div className="grid grid-cols-[9rem_1fr] gap-3 py-1.5 text-sm">
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 break-words">{value}</dd>
-    </div>
-  );
-  const limits = [
-    scout.maxTurns != null ? `${scout.maxTurns} turns` : null,
-    scout.timeoutMinutes != null ? `${scout.timeoutMinutes} min` : null,
-    scout.maxBudgetUsd != null ? `$${scout.maxBudgetUsd}` : null,
-  ].filter(Boolean);
-  return (
-    <div className="grid gap-4">
-      <Button size="sm" variant="outline" className="w-fit" nativeButton={false} render={<Link to={`/scouts/${scout.name}/settings`} />}>
-        <Settings2 />
-        Change settings
-      </Button>
-      <dl>
-        {row("Triggers", scout.triggers.length ? scout.triggers.map(triggerLabel).join(", ") : "Manual only")}
-        {row("Next run", scout.nextRunAt ? `${dayLabel(scout.nextRunAt)}, ${clockTime(scout.nextRunAt)}` : "None scheduled")}
-        {row("Model", <span className="font-mono">{scout.model}{scout.effort ? ` · ${scout.effort}` : ""}</span>)}
-        {row("Limits", limits.length ? `${limits.join(", ")} per run` : "No limits")}
-        {row("Working directory", <span className="font-mono">{scout.cwd ?? "Its own folder"}</span>)}
-        {row("Webhook targets", scout.webhooks.length ? scout.webhooks.map((w) => w.name).join(", ") : "None")}
-        {row("MCP servers", Object.keys(scout.mcpServers).join(", ") || "Your user servers only")}
-      </dl>
-      {hasWebhook && (
-        <div className="grid gap-1.5">
-          <h3 className="text-sm font-medium">Webhook trigger</h3>
-          <pre className="overflow-x-auto rounded-xl bg-muted p-3 font-mono text-xs">
-            {`curl -X POST '${triggerUrl}' \\\n  -H 'x-vector-scout-token: ${scout.webhookToken}' \\\n  -H 'content-type: application/json' -d '{"reason":"deploy finished"}'`}
-          </pre>
-        </div>
-      )}
-      <div className="grid gap-1.5">
-        <h3 className="text-sm font-medium">Instructions</h3>
-        <Markdown source={scout.instructions} className="text-sm" />
-      </div>
-    </div>
-  );
-}
-
 export interface ScoutActions {
   toggle: (scout: Scout, enabled: boolean) => Promise<void>;
   run: (scout: Scout) => Promise<void>;
@@ -325,10 +259,16 @@ function ScoutPane({ scout, actions }: { scout: ScoutDetail; actions: ScoutActio
         <div className="flex flex-wrap items-center gap-3">
           <h2 className="font-heading text-xl font-semibold tracking-tight">{scout.title}</h2>
           {busy && <Badge variant="secondary">{scout.status}</Badge>}
-          <label className="ml-auto flex items-center gap-2 text-sm text-muted-foreground">
-            <Switch checked={scout.enabled} onCheckedChange={(on) => void actions.toggle(scout, on)} />
-            {scout.enabled ? "On" : "Off"}
-          </label>
+          <div className="ml-auto flex items-center gap-1">
+            <Button size="sm" variant="outline" onClick={() => void actions.toggle(scout, !scout.enabled)}>
+              {scout.enabled ? <Pause /> : <Power />}
+              {scout.enabled ? "Pause" : "Resume"}
+            </Button>
+            <Button size="sm" variant="ghost" nativeButton={false} render={<Link to={`/scouts/${scout.name}/settings`} />}>
+              <Settings2 />
+              Settings
+            </Button>
+          </div>
         </div>
         {scout.description && <p className="text-sm text-ink-soft">{scout.description}</p>}
         <div className="flex flex-wrap gap-2">
@@ -356,37 +296,28 @@ function ScoutPane({ scout, actions }: { scout: ScoutDetail; actions: ScoutActio
           )}
         </div>
       </header>
-      <Tabs defaultValue="overview">
-        <TabsList>
-          <TabsTrigger value="overview">Overview</TabsTrigger>
-          <TabsTrigger value="settings">Settings</TabsTrigger>
-        </TabsList>
-        <TabsContent value="overview" className="grid gap-8 pt-2">
-          <Notebook scout={scout} onSave={(md) => actions.saveNotebook(scout, md)} />
-          <ScoutChat key={scout.id} scout={scout} />
-          <section className="grid gap-2">
-            <h3 className="text-sm font-medium">Runs</h3>
-            {scout.runs.length ? (
-              <ol className="grid gap-2">
-                {scout.runs.map((run) => (
-                  <RunRow
-                    key={run.id}
-                    scout={scout}
-                    run={run}
-                    loadRun={(runId) => actions.loadRun(scout, runId)}
-                    onCancel={(runId) => actions.cancel(scout, runId)}
-                  />
-                ))}
-              </ol>
-            ) : (
-              <p className="text-sm text-muted-foreground">No runs yet.</p>
-            )}
-          </section>
-        </TabsContent>
-        <TabsContent value="settings" className="pt-2">
-          <SettingsTab scout={scout} />
-        </TabsContent>
-      </Tabs>
+      <div className="grid gap-8">
+        <Notebook scout={scout} onSave={(md) => actions.saveNotebook(scout, md)} />
+        <ScoutChat key={scout.id} scout={scout} />
+        <section className="grid gap-2">
+          <h3 className="text-sm font-medium">Runs</h3>
+          {scout.runs.length ? (
+            <ol className="grid gap-2">
+              {scout.runs.map((run) => (
+                <RunRow
+                  key={run.id}
+                  scout={scout}
+                  run={run}
+                  loadRun={(runId) => actions.loadRun(scout, runId)}
+                  onCancel={(runId) => actions.cancel(scout, runId)}
+                />
+              ))}
+            </ol>
+          ) : (
+            <p className="text-sm text-muted-foreground">No runs yet.</p>
+          )}
+        </section>
+      </div>
     </article>
   );
 }

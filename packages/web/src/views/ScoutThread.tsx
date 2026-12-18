@@ -22,6 +22,7 @@ import { Link } from "react-router";
 import { fetchScoutRun } from "../api.ts";
 import { useApp } from "../app-context.ts";
 import { useThreadStream } from "../lib/thread-stream.ts";
+import { RunActivity } from "./RunActivity.tsx";
 
 /** A run of tool calls shows as one collapsible line. */
 type Block = { kind: "message"; message: ScoutThreadMessage } | { kind: "tools"; seq: number; lines: string[] };
@@ -127,24 +128,6 @@ function QuestionCard({
 
 const RUN_DONE = new Set(["succeeded", "failed", "cancelled", "interrupted"]);
 
-/** A run log line such as `Bash {"command":"df -k"}` in plain words. */
-function runLogLine(type: string, text: string): string {
-  if (type !== "tool") return text;
-  const space = text.indexOf(" ");
-  const name = space === -1 ? text : text.slice(0, space);
-  let args: Record<string, unknown> = {};
-  try {
-    args = JSON.parse(text.slice(space + 1)) as Record<string, unknown>;
-  } catch {
-    // Clipped or not JSON: show the name alone.
-  }
-  const str = (k: string) => (typeof args[k] === "string" ? (args[k] as string) : "");
-  if (name === "Bash") return str("description") || `Ran ${str("command")}`;
-  if (name === "Read") return `Read ${str("file_path")}`;
-  if (name === "WebFetch") return `Opened ${str("url")}`;
-  return name.replaceAll("_", " ");
-}
-
 /** A test run the agent started, live until it finishes. */
 function RunCard({ scoutName, runId }: { scoutName: string | null; runId: string }) {
   const { scoutReloads } = useApp();
@@ -164,7 +147,6 @@ function RunCard({ scoutName, runId }: { scoutName: string | null; runId: string
 
   const done = run ? RUN_DONE.has(run.status) : false;
   const ok = run?.status === "succeeded";
-  const recent = run?.log.filter((e) => e.type !== "system").slice(-4) ?? [];
   return (
     <div className="grid gap-3 rounded-2xl border p-4">
       <div className="flex items-center gap-2 text-sm font-medium">
@@ -172,16 +154,7 @@ function RunCard({ scoutName, runId }: { scoutName: string | null; runId: string
         {!run ? "Test run" : !done ? "Test run in progress" : ok ? "Test run finished" : `Test run ${run.status}`}
         {run?.costUsd != null && <span className="ml-auto text-xs font-normal text-muted-foreground tabular-nums">${run.costUsd.toFixed(2)}</span>}
       </div>
-      {!done && recent.length > 0 && (
-        <ol className="grid gap-1 text-xs text-muted-foreground">
-          {recent.map((e, i) => (
-            <li key={i} className="grid grid-cols-[3.5rem_1fr] gap-2">
-              <span className="tabular-nums">{clockTime(e.at)}</span>
-              <span className="line-clamp-2 break-words">{runLogLine(e.type, e.text)}</span>
-            </li>
-          ))}
-        </ol>
-      )}
+      {!done && run && <RunActivity log={run.log.slice(-6)} active />}
       {done && run?.error && <p className="text-sm whitespace-pre-wrap text-destructive">{run.error}</p>}
       {done && run?.resultText && <Markdown source={run.resultText} className="text-sm" />}
       {done && run && run.outputs.itemIds.length > 0 && (
