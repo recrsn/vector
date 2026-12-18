@@ -2,9 +2,9 @@ import type { VectorItem } from "@vector/shared";
 import { itemPath, needsYou } from "@vector/ui/lib/items.ts";
 
 /**
- * Opt-in desktop notifications for urgent items only (P0 and P1 that need
- * the person). They fire while Vector is open in a background tab or as an
- * installed app; there is no push server.
+ * Opt-in desktop notifications for urgent items (P0 and P1 that need the
+ * person) and for scout notifications. They fire while Vector is open in a
+ * background tab or as an installed app; there is no push server.
  */
 
 const KEY = "vector.notify";
@@ -35,12 +35,16 @@ export function turnOffNotifications(): void {
   localStorage.removeItem(KEY);
 }
 
+/** A scout asked to notify the person with its notify tool. */
+function scoutNotification(item: VectorItem): boolean {
+  return item.kind === "update" && item.metadata.notify === true;
+}
+
 export function shouldNotify(item: VectorItem): boolean {
   return (
     notificationsOn() &&
     document.visibilityState === "hidden" &&
-    needsYou(item) &&
-    (item.severity === "P0" || item.severity === "P1")
+    (scoutNotification(item) || (needsYou(item) && (item.severity === "P0" || item.severity === "P1")))
   );
 }
 

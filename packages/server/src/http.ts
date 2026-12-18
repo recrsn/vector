@@ -11,10 +11,12 @@ import {
 } from "@vector/shared";
 import { z } from "zod";
 import { VectorMcpServer } from "./mcp/server.ts";
+import { handleScoutApi, type ScoutServices } from "./scouts/http.ts";
 import { VectorError, type VectorStore } from "./store.ts";
 
 export interface VectorServerOptions {
   store: VectorStore;
+  scouts: ScoutServices;
   baseUrl: string;
   staticDir?: string;
   mcpUiDir?: string;
@@ -25,6 +27,7 @@ const encoder = new TextEncoder();
 export function createVectorApp(options: VectorServerOptions) {
   const { store, staticDir } = options;
   const mcp = new VectorMcpServer(store, {
+    scouts: options.scouts,
     baseUrl: options.baseUrl,
     mcpUiDir: options.mcpUiDir,
   });
@@ -43,10 +46,8 @@ export function createVectorApp(options: VectorServerOptions) {
     }
   }, 25_000);
 
-  const unsubscribeUi = store.onChange((change) => {
-    const chunk = encoder.encode(
-      `event: ${change.type}\ndata: ${JSON.stringify(change)}\n\n`,
-    );
+  const broadcast = (type: string, data: unknown) => {
+    const chunk = encoder.encode(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
     for (const ctrl of uiClients) {
       try {
         ctrl.enqueue(chunk);
@@ -54,7 +55,9 @@ export function createVectorApp(options: VectorServerOptions) {
         uiClients.delete(ctrl);
       }
     }
-  });
+  };
+  const unsubscribeUi = store.onChange((change) => broadcast(change.type, change));
+  const unsubscribeScouts = options.scouts.manager.onChange((change) => broadcast(change.type, change));
 
   async function handleApi(req: Request, url: URL): Promise<Response> {
     const path = url.pathname;
@@ -142,6 +145,9 @@ export function createVectorApp(options: VectorServerOptions) {
       throw new VectorError(`Invalid kind: ${String(kind)}`, "INVALID_KIND", 400);
     }
 
+    const scoutResponse = await handleScoutApi(options.scouts, req, url);
+    if (scoutResponse) return scoutResponse;
+
     const waitMatch = path.match(/^\/api\/items\/([^/]+)\/wait$/);
     if (waitMatch && req.method === "GET") {
       const input = WaitForDecisionInputSchema.parse({
@@ -228,6 +234,7 @@ export function createVectorApp(options: VectorServerOptions) {
     close() {
       clearInterval(heartbeat);
       unsubscribeUi();
+      unsubscribeScouts();
       mcp.close();
       for (const ctrl of uiClients) {
         try {
@@ -247,9 +254,9 @@ export function createVectorApp(options: VectorServerOptions) {
           status: 204,
           headers: {
             "access-control-allow-origin": "*",
-            "access-control-allow-methods": "GET, POST, PATCH, DELETE, OPTIONS",
+            "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
             "access-control-allow-headers":
-              "content-type, mcp-session-id, last-event-id",
+              "content-type, mcp-session-id, last-event-id, x-vector-scout-token",
             "access-control-expose-headers": "mcp-session-id",
           },
         });

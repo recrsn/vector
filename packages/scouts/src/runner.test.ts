@@ -1,0 +1,177 @@
+import { describe, expect, test } from "bun:test";
+import type { Scout, ScoutLogEntry, ScoutRun } from "@vector/shared";
+import type { QueryFn, ScoutHost } from "./host.ts";
+import { runScout } from "./runner.ts";
+import { editOnce, mergeState } from "./tools.ts";
+
+const scout: Scout = {
+  id: "sct_1",
+  name: "watch",
+  title: "Watch",
+  description: "",
+  instructions: "Watch the API.",
+  model: "claude-opus-5-5",
+  effort: null,
+  maxTurns: 10,
+  maxBudgetUsd: null,
+  timeoutMinutes: 5,
+  cwd: null,
+  mcpServers: {},
+  triggers: [],
+  webhooks: [{ name: "ops", url: "https://example.com/hook" }],
+  enabled: true,
+  status: "running",
+  state: { cursor: 7 },
+  notebookMd: "## Picture\n\nQuiet.",
+  notebookRevision: 3,
+  webhookToken: "t",
+  lastRunId: null,
+  lastRunStatus: null,
+  lastRunAt: null,
+  nextRunAt: null,
+  createdAt: "",
+  updatedAt: "",
+};
+
+const run: ScoutRun = {
+  id: "run_1",
+  scoutId: "sct_1",
+  trigger: { kind: "manual", detail: { by: "test" } },
+  status: "running",
+  queuedAt: "",
+  startedAt: "",
+  finishedAt: null,
+  numTurns: null,
+  costUsd: null,
+  resultText: null,
+  error: null,
+  outputs: { itemIds: [], webhooksSent: 0, notebookRevisions: [] },
+};
+
+function fakeHost(log: Omit<ScoutLogEntry, "at">[]): ScoutHost {
+  const nope = async () => {
+    throw new Error("not used");
+  };
+  return {
+    readNotebook: nope,
+    writeNotebook: nope,
+    getState: nope,
+    setState: nope,
+    recordAlert: nope,
+    recordUpdate: nope,
+    recordDecision: nope,
+    waitForDecision: nope,
+    listItems: nope,
+    getItem: nope,
+    notify: nope,
+    sendWebhook: nope,
+    log: (e) => log.push(e),
+  };
+}
+
+/** A query that replays fixed messages and records its arguments. */
+function fakeQuery(messages: unknown[], seen: { prompt?: unknown; options?: Record<string, unknown> }): QueryFn {
+  return ((params: { prompt: unknown; options: Record<string, unknown> }) => {
+    seen.prompt = params.prompt;
+    seen.options = params.options;
+    return (async function* () {
+      for (const m of messages) yield m;
+    })();
+  }) as unknown as QueryFn;
+}
+
+describe("runScout", () => {
+  test("maps a success result and logs text and tool calls", async () => {
+    const log: Omit<ScoutLogEntry, "at">[] = [];
+    const seen: { prompt?: unknown; options?: Record<string, unknown> } = {};
+    const query = fakeQuery(
+      [
+        { type: "system", subtype: "init", claude_code_version: "2.1", model: "claude-opus-5-5", cwd: "/w" },
+        {
+          type: "assistant",
+          parent_tool_use_id: null,
+          message: {
+            content: [
+              { type: "text", text: "Checking the API." },
+              { type: "tool_use", name: "mcp__vector__record_alert", input: { title: "Down" } },
+            ],
+          },
+        },
+        { type: "result", subtype: "success", is_error: false, num_turns: 4, total_cost_usd: 0.12, result: "One alert." },
+      ],
+      seen,
+    );
+    const outcome = await runScout({
+      scout,
+      run,
+      previousRun: null,
+      host: fakeHost(log),
+      query,
+      claudePath: "/bin/claude",
+      cwd: "/w",
+      signal: new AbortController().signal,
+    });
+    expect(outcome).toEqual({ status: "succeeded", numTurns: 4, costUsd: 0.12, resultText: "One alert.", error: null });
+    expect(log.map((l) => l.text)).toEqual([
+      "Claude Code 2.1, model claude-opus-5-5, cwd /w",
+      "Checking the API.",
+      'record_alert {"title":"Down"}',
+    ]);
+    expect(seen.options).toMatchObject({
+      model: "claude-opus-5-5",
+      maxTurns: 10,
+      pathToClaudeCodeExecutable: "/bin/claude",
+      permissionMode: "bypassPermissions",
+      cwd: "/w",
+    });
+    expect(String(seen.prompt)).toContain("Quiet.");
+    expect(String(seen.prompt)).toContain('"cursor": 7');
+  });
+
+  test("maps an error result to a failed outcome", async () => {
+    const outcome = await runScout({
+      scout,
+      run,
+      previousRun: null,
+      host: fakeHost([]),
+      query: fakeQuery(
+        [{ type: "result", subtype: "error_max_turns", is_error: true, num_turns: 10, total_cost_usd: 1, errors: [] }],
+        {},
+      ),
+      claudePath: "/bin/claude",
+      cwd: "/w",
+      signal: new AbortController().signal,
+    });
+    expect(outcome.status).toBe("failed");
+    expect(outcome.error).toBe("error max turns");
+  });
+
+  test("a thrown error becomes a failed outcome", async () => {
+    const query = (() => {
+      throw new Error("spawn failed");
+    }) as unknown as QueryFn;
+    const outcome = await runScout({
+      scout,
+      run,
+      previousRun: null,
+      host: fakeHost([]),
+      query,
+      claudePath: "/bin/claude",
+      cwd: "/w",
+      signal: new AbortController().signal,
+    });
+    expect(outcome).toMatchObject({ status: "failed", error: "spawn failed" });
+  });
+});
+
+describe("notebook and state helpers", () => {
+  test("editOnce replaces exactly one occurrence", () => {
+    expect(editOnce("a b c", "b", "x")).toBe("a x c");
+    expect(() => editOnce("a b b", "b", "x")).toThrow("more than once");
+    expect(() => editOnce("a", "z", "x")).toThrow("does not occur");
+  });
+
+  test("mergeState merges and removes null keys", () => {
+    expect(mergeState({ a: 1, b: 2 }, { b: null, c: 3 })).toEqual({ a: 1, c: 3 });
+  });
+});

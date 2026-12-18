@@ -24,7 +24,8 @@
     "packages/server/src/**/*",
     "packages/web/src/**/*",
     "packages/ui/src/**/*",
-    "packages/mcp-ui/src/**/*"
+    "packages/mcp-ui/src/**/*",
+    "packages/scouts/src/**/*"
   ],
   "exclude": [
     "node_modules",

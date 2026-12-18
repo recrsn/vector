@@ -5,6 +5,7 @@ import { Layout } from "./App.tsx";
 import { AlertsRoute } from "./routes/AlertsRoute.tsx";
 import { InboxRoute } from "./routes/InboxRoute.tsx";
 import { HistoryRoute, UpdatesRoute } from "./routes/OtherRoutes.tsx";
+import { ScoutsRoute } from "./routes/ScoutsRoute.tsx";
 import "./styles.css";
 
 const router = createBrowserRouter([
@@ -17,6 +18,8 @@ const router = createBrowserRouter([
       { path: "alerts/:itemId", element: <AlertsRoute /> },
       { path: "updates", element: <UpdatesRoute /> },
       { path: "updates/:itemId", element: <UpdatesRoute /> },
+      { path: "scouts", element: <ScoutsRoute /> },
+      { path: "scouts/:name", element: <ScoutsRoute /> },
       { path: "history", element: <HistoryRoute /> },
       { path: "*", element: <Navigate to="/" replace /> },
     ],

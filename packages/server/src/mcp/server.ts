@@ -11,6 +11,8 @@ import {
   RecordDecisionInputSchema,
   RecordUpdateInputSchema,
   ResolveDecisionInputSchema,
+  ScoutInputSchema,
+  ScoutPatchSchema,
   UpdateItemInputSchema,
   WaitForDecisionInputSchema,
 } from "@vector/shared";
@@ -22,6 +24,8 @@ import {
   VectorError,
   type VectorStore,
 } from "../store.ts";
+import { scoutDetail, type ScoutServices } from "../scouts/http.ts";
+import { signWebhookPayload } from "../webhook.ts";
 import { loadMcpUiHtml } from "./ui-loader.ts";
 
 interface JsonRpcRequest {
@@ -93,7 +97,8 @@ const SERVER_INSTRUCTIONS = `Vector is where you ask the person for decisions an
 - An answer of "held" means the person deferred it; stop waiting and do other work, or check back later with wait_for_decision.
 - Read the person's note in resolution.note and follow it word for word.
 - Use record_update for progress the person does not need to act on, and record_alert for problems that need attention.
-- An alert is identified by its dedupeKey. Call record_alert again with the same key each time you check: send the latest title, summary, severity and bodyMd, and state "resolved" when it recovers. Each call adds an entry to the alert's timeline. A firing report reopens a resolved alert.`;
+- An alert is identified by its dedupeKey. Call record_alert again with the same key each time you check: send the latest title, summary, severity and bodyMd, and state "resolved" when it recovers. Each call adds an entry to the alert's timeline. A firing report reopens a resolved alert.
+- Scouts are monitoring agents that Vector runs on triggers. Use list_scouts and get_scout to read what they know, save_scout to set one up, and run_scout to start a run now.`;
 
 const MCP_UI_VIEWS = [
   {
@@ -442,6 +447,81 @@ const EVENT_CATALOG = [
   },
 ];
 
+const SCOUT_TRIGGER_SCHEMA = {
+  type: "object",
+  description:
+    'One trigger. {"kind":"interval","everyMinutes":N} runs every N minutes. {"kind":"event","changes":["created","updated","resolved"],"itemKinds":[...],"sources":[...],"categories":[...],"severities":[...],"cooldownSeconds":60} runs when a matching Vector item changes. {"kind":"webhook"} runs on POST /api/scouts/<id>/trigger with the scout token.',
+  properties: { kind: { type: "string", enum: ["interval", "event", "webhook"] } },
+  required: ["kind"],
+};
+
+const SCOUT_TOOL_DEFINITIONS = [
+  {
+    name: "list_scouts",
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+    description: "List scouts: monitoring agents with a notebook, a JSON state and triggers. Shows status, triggers and the last run.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "get_scout",
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+    description: "Read one scout by id or name: its instructions, notebook, state, triggers and recent runs.",
+    inputSchema: {
+      type: "object",
+      properties: { scout: { type: "string", description: "Scout id or name." } },
+      required: ["scout"],
+    },
+  },
+  {
+    name: "save_scout",
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    description:
+      "Create a scout, or update the one with this name (only the fields you send change). A scout runs Claude Code with no tool limits, keeps a Markdown notebook and JSON state, and reports through Vector alerts, decisions, updates, notifications and webhooks. New scouts start off unless enabled=true.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "Lowercase slug, such as release-watch. Never changes." },
+        title: { type: "string" },
+        description: { type: "string" },
+        instructions: { type: "string", description: "Markdown: what to watch, how to judge it, when to report." },
+        model: { type: "string", description: "Defaults to claude-opus-5-5." },
+        effort: { type: "string", enum: ["low", "medium", "high", "xhigh", "max"] },
+        maxTurns: { type: "integer", minimum: 1, maximum: 500 },
+        maxBudgetUsd: { type: "number" },
+        timeoutMinutes: { type: "integer", minimum: 1, maximum: 720 },
+        cwd: { type: "string", description: "Working directory. Defaults to the scout's own folder." },
+        mcpServers: { type: "object", description: "Extra MCP servers in Claude Code's format, by name." },
+        triggers: { type: "array", items: SCOUT_TRIGGER_SCHEMA },
+        webhooks: {
+          type: "array",
+          description: "Named outbound webhook targets for send_webhook.",
+          items: {
+            type: "object",
+            properties: { name: { type: "string" }, url: { type: "string" }, secret: { type: "string" } },
+            required: ["name", "url"],
+          },
+        },
+        enabled: { type: "boolean" },
+      },
+      required: ["name"],
+    },
+  },
+  {
+    name: "run_scout",
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+    description:
+      "Start a scout run now, even when the scout is off. If it is busy, the request becomes one follow-up run. Returns the run; read its outcome with get_scout.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        scout: { type: "string", description: "Scout id or name." },
+        reason: { type: "string", description: "Why you start it. The scout sees this." },
+      },
+      required: ["scout"],
+    },
+  },
+];
+
 const encoder = new TextEncoder();
 
 function formatSseMessage(data: unknown, eventName?: string, id?: string): Uint8Array {
@@ -453,23 +533,6 @@ function formatSseMessage(data: unknown, eventName?: string, id?: string): Uint8
   return encoder.encode(lines.join("\n"));
 }
 
-async function signWebhookPayload(
-  secret: string,
-  body: string,
-): Promise<string> {
-  const key = await crypto.subtle.importKey(
-    "raw",
-    encoder.encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-  const sig = await crypto.subtle.sign("HMAC", key, encoder.encode(body));
-  return Array.from(new Uint8Array(sig))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-}
-
 export class VectorMcpServer {
   private readonly sessions = new Map<string, McpSession>();
   private readonly unsubscribeStore: () => void;
@@ -478,6 +541,7 @@ export class VectorMcpServer {
   constructor(
     private readonly store: VectorStore,
     private readonly options: {
+      scouts: ScoutServices;
       baseUrl: string;
       mcpUiDir?: string;
     },
@@ -889,7 +953,7 @@ export class VectorMcpServer {
         return {};
 
       case "tools/list":
-        return { tools: TOOL_DEFINITIONS };
+        return { tools: [...TOOL_DEFINITIONS, ...SCOUT_TOOL_DEFINITIONS] };
 
       case "tools/call":
         return this.handleToolCall(params, signal);
@@ -1247,6 +1311,43 @@ export class VectorMcpServer {
           structuredContent: payload,
           _meta: { ui: { resourceUri: MCP_UI_RESOURCES.item } },
         };
+      }
+
+      case "list_scouts": {
+        const scouts = (await this.options.scouts.store.listScouts()).map(
+          ({ instructions: _i, notebookMd: _n, state: _s, webhookToken: _t, ...rest }) => rest,
+        );
+        return { content: [{ type: "text", text: JSON.stringify({ scouts }, null, 2) }], structuredContent: { scouts } };
+      }
+
+      case "get_scout": {
+        const { scout: ref } = z.object({ scout: z.string().min(1) }).parse(args);
+        const scout = await scoutDetail(this.options.scouts, ref);
+        return { content: [{ type: "text", text: JSON.stringify({ scout }, null, 2) }], structuredContent: { scout } };
+      }
+
+      case "save_scout": {
+        const { store, manager } = this.options.scouts;
+        const name = z.string().min(1).parse(args.name);
+        const existing = await store.findScout(name);
+        const saved = existing
+          ? await store.updateScout(existing.id, ScoutPatchSchema.parse(args))
+          : await store.createScout(ScoutInputSchema.parse(args));
+        await manager.afterConfigChange(saved.id);
+        const scout = await store.getScout(saved.id);
+        const payload = { scout, created: !existing, uiUrl: `${this.options.baseUrl}/scouts/${scout.name}` };
+        return { content: [{ type: "text", text: JSON.stringify(payload, null, 2) }], structuredContent: payload };
+      }
+
+      case "run_scout": {
+        const input = z.object({ scout: z.string().min(1), reason: z.string().max(2000).optional() }).parse(args);
+        const scout = await this.options.scouts.store.getScout(input.scout);
+        const res = await this.options.scouts.manager.dispatch(scout.id, {
+          kind: "manual",
+          detail: { by: "mcp", ...(input.reason ? { reason: input.reason } : {}) },
+        });
+        const payload = { ...res, uiUrl: `${this.options.baseUrl}/scouts/${scout.name}` };
+        return { content: [{ type: "text", text: JSON.stringify(payload, null, 2) }], structuredContent: payload };
       }
 
       default:

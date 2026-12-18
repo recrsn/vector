@@ -2,7 +2,7 @@
 
 # Vector
 
-Zero-LLM, agent-UI-first **Streamable HTTP MCP server + command-center web UI** built with **Bun**, **Kysely**, **SQLite (`bun:sqlite`)**, **React**, and **Tailwind CSS**.
+Agent-UI-first **Streamable HTTP MCP server + command-center web UI** built with **Bun**, **Kysely**, **SQLite (`bun:sqlite`)**, **React**, and **Tailwind CSS**. The core needs no LLM. [Scouts](#scouts) are the one part that runs agents, on the **Claude Agent SDK**.
 
 Vector replaces high-volume structured approvals, alerts, and status feeds with deterministic deduplication, human triage, an immutable audit ledger, **MCP Events (`io.modelcontextprotocol/events`, SEP-3415)**, and **MCP UI (`io.modelcontextprotocol/ui`, SEP-1865)**.
 
@@ -42,6 +42,10 @@ bun packages/server/src/index.ts --host 0.0.0.0 --port 4310
 | `list_items` | Filter items by `kind`, `category`, `status`, `severity`, `source`, or `search`. |
 | `update_item` | Update status (`acknowledged`, `resolved`, `silenced`, `withdrawn`, `archived`), `links`, or `metadata`. |
 | `resolve_decision` | Answer a decision: `approved`, `denied`, `held`, or `answered` with `optionIds`, a free-text `answer`, or both. Gate access client-side per agent. |
+| `list_scouts` | List scouts with their status, triggers and last run. |
+| `get_scout` | Read one scout: instructions, notebook, state, triggers and recent runs. |
+| `save_scout` | Create a scout, or update the one with this name. See [Scouts](#scouts). |
+| `run_scout` | Start a scout run now. A busy scout gets one follow-up run. |
 
 ### Decisions
 - **Context.** `bodyMd` is limited markdown, shown under the summary: headings, paragraphs, bold, italic, strike, inline code, code blocks, bullet, numbered and task lists, quotes, tables, rules and http(s)/mailto links. Raw HTML and images show as plain text.
@@ -61,6 +65,27 @@ Hosts that support MCP Apps (T3 Code, Claude, and others) show these views inlin
 - `ui://vector/list`: the result of `list_items`. Items that need the person come first; any row opens into the full card.
 
 The views refresh from the server when they load, so a card in an old chat shows the current state. Actions go back through the host as `resolve_decision` or `update_item` calls. The views live in `packages/mcp-ui` and use the official `@modelcontextprotocol/ext-apps` SDK. Each view builds to one self-contained HTML file with no external requests. Hosts without MCP Apps get the same data as JSON text.
+
+## Scouts
+
+A scout is a monitoring agent that Vector runs on the Claude Agent SDK. Each scout has:
+
+- **Instructions** in Markdown: what to watch, how to judge it, when to report.
+- **A notebook**: a Markdown document the scout keeps current between runs. Every change keeps a revision. You can read and edit it in the web UI (**Scouts** tab).
+- **A state**: a small JSON object for cursors, baselines and counters.
+- **Triggers** that start runs:
+  - `interval`: every N minutes while the scout is on.
+  - `event`: when a Vector item is created, updated or resolved, filtered by kind, source, category and severity, with a cooldown. A scout never wakes on its own items.
+  - `webhook`: `POST /api/scouts/<name>/trigger` with header `x-vector-scout-token: <token>` (or `?token=`). The scout sees the request body.
+  - You can always start a run by hand (web UI, `run_scout`, or `POST /api/scouts/<name>/run`).
+
+During a run the scout uses its own tools on an in-process MCP server: `read_notebook`, `write_notebook`, `edit_notebook`, `get_state`, `update_state`, `record_alert`, `record_update`, `record_decision`, `wait_for_decision`, `list_items`, `get_item`, `notify` and `send_webhook`. Items it records have the source `scout:<name>`, and their dedupe keys are scoped to the scout. `notify` records an update that the web app shows as a desktop notification. `send_webhook` posts JSON to a named target and signs it with `x-vector-signature-256` when the target has a secret.
+
+**Runs.** One run per scout at a time; triggers that fire during a run fold into one follow-up run. At most two scouts run at once. Each run keeps its trigger, outcome, cost, turns, final summary and an activity log. Runs still going when Vector stops are marked `interrupted` on the next start.
+
+**Limits.** A scout runs Claude Code with every tool and no permission prompts (`bypassPermissions`), in its own folder under `<db dir>/scouts/<name>/` unless you set `cwd`. It loads your user settings, so your user MCP servers, skills and `CLAUDE.md` apply. Per scout you set the model (default `claude-opus-5-5`), effort, max turns, a dollar budget per run and a timeout.
+
+**Requirements.** Vector runs the `claude` executable it finds on its `PATH`. Install Claude Code and sign in (`claude` then `/login`, or set `ANTHROPIC_API_KEY`). `vector service install` saves your shell's `PATH` into the launchd or systemd unit, so run it from a shell where `claude` works. New scouts start off.
 
 ## Development & Tests
 

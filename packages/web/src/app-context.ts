@@ -11,6 +11,8 @@ export interface AppContext {
   updates: VectorItem[];
   /** Bumps on every reload, so routes can refetch their own data. */
   reloads: number;
+  /** Bumps when any scout or scout run changes. */
+  scoutReloads: number;
   reload: () => Promise<VectorItem[] | null>;
   /** Sends an action, reloads, and confirms it with a toast. */
   act: (item: VectorItem, action: ItemAction, note?: string) => Promise<VectorItem[] | null>;

@@ -115,7 +115,61 @@ export interface McpSubscriptionsTable {
   created_at: string;
 }
 
+export interface ScoutsTable {
+  id: string;
+  name: string;
+  title: string;
+  description: string;
+  instructions: string;
+  model: string;
+  effort: string | null;
+  max_turns: number;
+  max_budget_usd: number | null;
+  timeout_minutes: number;
+  cwd: string | null;
+  mcp_servers_json: string;
+  triggers_json: string;
+  webhooks_json: string;
+  enabled: number;
+  state_json: string;
+  notebook_md: string;
+  notebook_revision: number;
+  webhook_token: string;
+  next_run_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ScoutRunsTable {
+  id: string;
+  scout_id: string;
+  trigger_kind: string;
+  trigger_detail_json: string;
+  status: string;
+  queued_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  num_turns: number | null;
+  cost_usd: number | null;
+  result_text: string | null;
+  error: string | null;
+  outputs_json: string;
+  log_json: string;
+}
+
+export interface ScoutNotebookRevisionsTable {
+  scout_id: string;
+  revision: number;
+  body_md: string;
+  run_id: string | null;
+  note: string | null;
+  created_at: string;
+}
+
 export interface Database {
+  scouts: ScoutsTable;
+  scout_runs: ScoutRunsTable;
+  scout_notebook_revisions: ScoutNotebookRevisionsTable;
   decisions: DecisionsTable;
   alerts: AlertsTable;
   updates: UpdatesTable;
@@ -136,3 +190,6 @@ export type ResolutionRow = Selectable<ResolutionsTable>;
 export type ItemEventRow = Selectable<ItemEventsTable>;
 export type McpEventRow = Selectable<McpEventsTable>;
 export type McpSubscriptionRow = Selectable<McpSubscriptionsTable>;
+export type ScoutRow = Selectable<ScoutsTable>;
+export type ScoutRunRow = Selectable<ScoutRunsTable>;
+export type ScoutNotebookRevisionRow = Selectable<ScoutNotebookRevisionsTable>;

@@ -57,6 +57,7 @@ export function Layout() {
   const [items, setItems] = useState<VectorItem[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [reloads, setReloads] = useState(0);
+  const [scoutReloads, setScoutReloads] = useState(0);
   const [offline, setOffline] = useState(false);
   const [overlay, setOverlay] = useState<"commands" | "shortcuts" | null>(null);
   const [theme, setTheme] = useTheme();
@@ -123,6 +124,13 @@ export function Layout() {
       offlineTimer = setTimeout(() => setOffline(true), 4000);
     };
     es.addEventListener("item.resolved", onChange);
+    let scoutDebounce: ReturnType<typeof setTimeout> | undefined;
+    const onScout = () => {
+      clearTimeout(scoutDebounce);
+      scoutDebounce = setTimeout(() => setScoutReloads((n) => n + 1), 250);
+    };
+    es.addEventListener("scout.changed", onScout);
+    es.addEventListener("scout.deleted", onScout);
     es.addEventListener("item.updated", (event) => {
       onChange();
       try {
@@ -146,6 +154,7 @@ export function Layout() {
     });
     return () => {
       clearTimeout(debounce);
+      clearTimeout(scoutDebounce);
       clearTimeout(offlineTimer);
       es.close();
     };
@@ -194,6 +203,7 @@ export function Layout() {
       { id: "go-alerts", label: "Go to Alerts", group: "Actions", run: () => navigate("/alerts") },
       { id: "go-updates", label: "Go to Updates", group: "Actions", run: () => navigate("/updates") },
       { id: "go-history", label: "Go to History", group: "Actions", run: () => navigate("/history") },
+      { id: "go-scouts", label: "Go to Scouts", group: "Actions", run: () => navigate("/scouts") },
       {
         id: "shortcuts",
         label: "Show keyboard shortcuts",
@@ -216,7 +226,7 @@ export function Layout() {
             }
           : {
               id: "notify-on",
-              label: "Notify me about urgent items",
+              label: "Notify me about urgent items and scout notifications",
               group: "Actions",
               run: async () => {
                 const on = await turnOnNotifications();
@@ -255,6 +265,7 @@ export function Layout() {
       match: (p: string) => p.startsWith("/alerts"),
     },
     { to: "/updates", label: "Updates", match: (p: string) => p.startsWith("/updates") },
+    { to: "/scouts", label: "Scouts", match: (p: string) => p.startsWith("/scouts") },
     { to: "/history", label: "History", match: (p: string) => p.startsWith("/history") },
   ];
 
@@ -264,6 +275,7 @@ export function Layout() {
     held,
     updates,
     reloads,
+    scoutReloads,
     reload,
     act: handleAct,
   };

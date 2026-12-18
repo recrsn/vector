@@ -1,0 +1,206 @@
+import { z } from "zod";
+import { ItemKindSchema, MetadataSchema, SeveritySchema } from "./schemas.ts";
+
+/**
+ * Scouts: monitoring agents that run on the Claude Agent SDK. Each scout has
+ * instructions, a Markdown notebook it keeps current, a JSON state for
+ * cursors and baselines, and triggers that start its runs.
+ */
+
+export const SCOUT_NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
+
+export const ScoutItemChangeSchema = z.enum(["created", "updated", "resolved"]);
+export type ScoutItemChange = z.infer<typeof ScoutItemChangeSchema>;
+
+export const ScoutTriggerSchema = z.discriminatedUnion("kind", [
+  /** Run every N minutes while the scout is on. */
+  z.object({
+    kind: z.literal("interval"),
+    everyMinutes: z.number().int().min(1).max(10080),
+  }),
+  /** Run when a Vector item changes and matches every filter that is set. */
+  z.object({
+    kind: z.literal("event"),
+    changes: z.array(ScoutItemChangeSchema).min(1).default(["created", "updated", "resolved"]),
+    itemKinds: z.array(ItemKindSchema).optional(),
+    sources: z.array(z.string().min(1).max(120)).optional(),
+    categories: z.array(z.string().min(1).max(64)).optional(),
+    severities: z.array(SeveritySchema).optional(),
+    /** Ignore further matching changes for this long after a run starts. */
+    cooldownSeconds: z.number().int().min(0).max(86400).default(60),
+  }),
+  /** Run on POST /api/scouts/<id>/trigger with the scout's token. */
+  z.object({ kind: z.literal("webhook") }),
+]);
+export type ScoutTrigger = z.infer<typeof ScoutTriggerSchema>;
+export type ScoutTriggerKind = ScoutTrigger["kind"] | "manual";
+
+/** A named outbound webhook the scout may post to with send_webhook. */
+export const ScoutWebhookTargetSchema = z.object({
+  name: z.string().regex(/^[a-z0-9][a-z0-9-_]{0,62}$/, "Use lowercase letters, digits, - and _"),
+  url: z.string().url().max(2048),
+  /** Signs each body: header x-vector-signature-256 = sha256=<hex HMAC>. */
+  secret: z.string().min(8).max(256).optional(),
+});
+export type ScoutWebhookTarget = z.infer<typeof ScoutWebhookTargetSchema>;
+
+export const ScoutEffortSchema = z.enum(["low", "medium", "high", "xhigh", "max"]);
+
+/** MCP servers in Claude Code's format: stdio, sse or http. */
+export const ScoutMcpServerSchema = z.union([
+  z.object({
+    type: z.literal("stdio").optional(),
+    command: z.string().min(1),
+    args: z.array(z.string()).optional(),
+    env: z.record(z.string(), z.string()).optional(),
+  }),
+  z.object({
+    type: z.enum(["sse", "http"]),
+    url: z.string().url(),
+    headers: z.record(z.string(), z.string()).optional(),
+  }),
+]);
+export type ScoutMcpServer = z.infer<typeof ScoutMcpServerSchema>;
+
+export const DEFAULT_SCOUT_MODEL = "claude-opus-5-5";
+
+const scoutConfigShape = {
+  name: z.string().regex(SCOUT_NAME_PATTERN, "Use lowercase letters, digits and -, up to 63 characters"),
+  title: z.string().min(1).max(120),
+  description: z.string().max(2000).default(""),
+  /** What the scout watches and how it reports, in Markdown. */
+  instructions: z.string().min(1).max(40000),
+  model: z.string().min(1).max(120).default(DEFAULT_SCOUT_MODEL),
+  effort: ScoutEffortSchema.optional(),
+  maxTurns: z.number().int().min(1).max(500).default(40),
+  maxBudgetUsd: z.number().positive().max(1000).optional(),
+  timeoutMinutes: z.number().int().min(1).max(720).default(30),
+  /** Working directory. Defaults to the scout's own folder in Vector's state directory. */
+  cwd: z.string().min(1).max(1024).optional(),
+  mcpServers: z.record(z.string().min(1).max(64), ScoutMcpServerSchema).default({}),
+  triggers: z.array(ScoutTriggerSchema).max(16).default([]),
+  webhooks: z.array(ScoutWebhookTargetSchema).max(16).default([]),
+  enabled: z.boolean().default(false),
+};
+
+export const ScoutInputSchema = z.object(scoutConfigShape);
+export type ScoutInput = z.infer<typeof ScoutInputSchema>;
+
+/** A partial update. The name never changes. */
+export const ScoutPatchSchema = z.object(scoutConfigShape).omit({ name: true }).partial();
+export type ScoutPatch = z.infer<typeof ScoutPatchSchema>;
+
+export const ScoutStatusSchema = z.enum(["idle", "queued", "running"]);
+export type ScoutStatus = z.infer<typeof ScoutStatusSchema>;
+
+export const ScoutRunStatusSchema = z.enum([
+  "queued",
+  "running",
+  "succeeded",
+  "failed",
+  "cancelled",
+  "interrupted",
+]);
+export type ScoutRunStatus = z.infer<typeof ScoutRunStatusSchema>;
+
+export interface Scout {
+  id: string;
+  name: string;
+  title: string;
+  description: string;
+  instructions: string;
+  model: string;
+  effort: z.infer<typeof ScoutEffortSchema> | null;
+  maxTurns: number;
+  maxBudgetUsd: number | null;
+  timeoutMinutes: number;
+  cwd: string | null;
+  mcpServers: Record<string, ScoutMcpServer>;
+  triggers: ScoutTrigger[];
+  webhooks: ScoutWebhookTarget[];
+  enabled: boolean;
+  status: ScoutStatus;
+  /** The scout's own JSON state: cursors, baselines, counters. */
+  state: Record<string, unknown>;
+  notebookMd: string;
+  notebookRevision: number;
+  /** Secret for the inbound webhook trigger. */
+  webhookToken: string;
+  lastRunId: string | null;
+  lastRunStatus: ScoutRunStatus | null;
+  lastRunAt: string | null;
+  /** Next interval run. Null without an interval trigger or while off. */
+  nextRunAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ScoutRunTrigger {
+  kind: ScoutTriggerKind;
+  /** What fired: the item change, the webhook body, or who ran it. */
+  detail: Record<string, unknown>;
+}
+
+/** One line of a run's activity log. */
+export interface ScoutLogEntry {
+  at: string;
+  type: "text" | "tool" | "error" | "system";
+  text: string;
+}
+
+export interface ScoutRunOutputs {
+  /** Alerts, decisions, updates and notifications the run recorded. */
+  itemIds: string[];
+  webhooksSent: number;
+  notebookRevisions: number[];
+}
+
+export interface ScoutRun {
+  id: string;
+  scoutId: string;
+  trigger: ScoutRunTrigger;
+  status: ScoutRunStatus;
+  queuedAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  numTurns: number | null;
+  costUsd: number | null;
+  /** The scout's final message. */
+  resultText: string | null;
+  error: string | null;
+  outputs: ScoutRunOutputs;
+}
+
+export interface ScoutRunDetail extends ScoutRun {
+  log: ScoutLogEntry[];
+}
+
+export interface ScoutNotebookRevision {
+  scoutId: string;
+  revision: number;
+  bodyMd: string;
+  /** The run that wrote it; null for an edit by a person. */
+  runId: string | null;
+  note: string | null;
+  createdAt: string;
+}
+
+export interface ScoutDetail extends Scout {
+  runs: ScoutRun[];
+  revisions: Omit<ScoutNotebookRevision, "bodyMd">[];
+}
+
+export const ScoutNotifyInputSchema = z.object({
+  title: z.string().min(1).max(240),
+  summary: z.string().min(1).max(2000),
+  bodyMd: z.string().max(40000).optional(),
+  severity: SeveritySchema.default("P1"),
+  dedupeKey: z.string().min(1).max(240).optional(),
+  metadata: MetadataSchema.optional(),
+});
+export type ScoutNotifyInput = z.infer<typeof ScoutNotifyInputSchema>;
+
+/** Items a scout records carry this source. */
+export function scoutSource(name: string): string {
+  return `scout:${name}`;
+}

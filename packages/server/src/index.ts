@@ -1,10 +1,13 @@
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { createDatabase } from "./db/client.ts";
 import { createVectorApp } from "./http.ts";
 import { seedDemoData } from "./seed.ts";
+import { runScout, sdkQuery } from "@vector/scouts";
+import { ScoutManager } from "./scouts/manager.ts";
+import { ScoutStore } from "./scouts/store.ts";
 import { installService, serviceStatus, uninstallService } from "./service.ts";
 import { VectorStore } from "./store.ts";
 
@@ -63,10 +66,18 @@ async function serve() {
 
   const dbCtx = await createDatabase(dbPath);
   const store = new VectorStore(dbCtx.db);
-  if (values.demo) await seedDemoData(store);
+  const scoutStore = new ScoutStore(dbCtx.db);
+  if (values.demo) await seedDemoData(store, scoutStore);
+
+  const scoutManager = new ScoutManager(store, scoutStore, (params) => runScout({ ...params, query: sdkQuery }), {
+    // Scouts run the claude executable found on Vector's PATH.
+    resolveClaude: () => Bun.which("claude"),
+    workDir: join(dbPath === ":memory:" ? tmpdir() : dirname(resolve(dbPath)), "scouts"),
+  });
 
   const app = createVectorApp({
     store,
+    scouts: { store: scoutStore, manager: scoutManager },
     baseUrl,
     staticDir,
     mcpUiDir: resolveMcpUiDir(staticDir),
@@ -79,13 +90,17 @@ async function serve() {
     idleTimeout: 120,
     fetch: (req) => app.fetch(req),
   });
+  await scoutManager.start();
+  const claude = Bun.which("claude");
 
   console.log(`Vector running at ${baseUrl}`);
   console.log(`  Web UI:   ${baseUrl}/${staticDir ? "" : " (assets not found; run the build)"}`);
   console.log(`  MCP HTTP: ${baseUrl}/mcp`);
   console.log(`  Database: ${dbPath}`);
+  console.log(`  Scouts:   ${claude ? `claude at ${claude}` : "claude not found on PATH; scout runs will fail"}`);
 
   const shutdown = async () => {
+    await scoutManager.close();
     app.close();
     server.stop(true);
     await dbCtx.close();
@@ -93,6 +108,18 @@ async function serve() {
   };
   process.on("SIGINT", () => void shutdown());
   process.on("SIGTERM", () => void shutdown());
+}
+
+/** The PATH the service gets: this shell's PATH, with claude's folder first if it is elsewhere. */
+function servicePath(): string {
+  const parts = (process.env.PATH ?? "/usr/bin:/bin").split(":").filter(Boolean);
+  const claude = Bun.which("claude");
+  if (!claude) {
+    console.warn("Warning: claude is not on PATH. Scouts will not run until it is.");
+  } else if (!parts.includes(dirname(claude))) {
+    parts.unshift(dirname(claude));
+  }
+  return [...new Set(parts)].join(":");
 }
 
 function service(action: string | undefined) {
@@ -107,6 +134,7 @@ function service(action: string | undefined) {
         port,
         dbPath: resolve(String(values.db)),
         webDir: resolveWebDir(),
+        path: servicePath(),
       }),
     );
   } else if (action === "uninstall") {

@@ -341,12 +341,80 @@ const migration003SplitTables: Migration = {
   },
 };
 
+/**
+ * Scouts: monitoring agents with a notebook, a JSON state and triggers.
+ * Each run keeps its trigger, outcome and activity log. Every notebook
+ * change keeps a revision.
+ */
+const migration004Scouts: Migration = {
+  async up(db: Kysely<unknown>) {
+    const run = (q: string) => sql.raw(q).execute(db);
+    await run(`CREATE TABLE scouts (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL UNIQUE,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      instructions TEXT NOT NULL,
+      model TEXT NOT NULL,
+      effort TEXT,
+      max_turns INTEGER NOT NULL,
+      max_budget_usd REAL,
+      timeout_minutes INTEGER NOT NULL,
+      cwd TEXT,
+      mcp_servers_json TEXT NOT NULL DEFAULT '{}',
+      triggers_json TEXT NOT NULL DEFAULT '[]',
+      webhooks_json TEXT NOT NULL DEFAULT '[]',
+      enabled INTEGER NOT NULL DEFAULT 0,
+      state_json TEXT NOT NULL DEFAULT '{}',
+      notebook_md TEXT NOT NULL DEFAULT '',
+      notebook_revision INTEGER NOT NULL DEFAULT 0,
+      webhook_token TEXT NOT NULL,
+      next_run_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL)`);
+
+    await run(`CREATE TABLE scout_runs (
+      id TEXT PRIMARY KEY,
+      scout_id TEXT NOT NULL REFERENCES scouts (id) ON DELETE CASCADE,
+      trigger_kind TEXT NOT NULL,
+      trigger_detail_json TEXT NOT NULL DEFAULT '{}',
+      status TEXT NOT NULL,
+      queued_at TEXT NOT NULL,
+      started_at TEXT,
+      finished_at TEXT,
+      num_turns INTEGER,
+      cost_usd REAL,
+      result_text TEXT,
+      error TEXT,
+      outputs_json TEXT NOT NULL DEFAULT '{}',
+      log_json TEXT NOT NULL DEFAULT '[]')`);
+    await run(`CREATE INDEX idx_scout_runs_scout ON scout_runs (scout_id, queued_at)`);
+    await run(`CREATE INDEX idx_scout_runs_status ON scout_runs (status)`);
+
+    await run(`CREATE TABLE scout_notebook_revisions (
+      scout_id TEXT NOT NULL REFERENCES scouts (id) ON DELETE CASCADE,
+      revision INTEGER NOT NULL,
+      body_md TEXT NOT NULL,
+      run_id TEXT,
+      note TEXT,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (scout_id, revision))`);
+  },
+
+  async down(db: Kysely<unknown>) {
+    await db.schema.dropTable("scout_notebook_revisions").ifExists().execute();
+    await db.schema.dropTable("scout_runs").ifExists().execute();
+    await db.schema.dropTable("scouts").ifExists().execute();
+  },
+};
+
 export const vectorMigrationProvider: MigrationProvider = {
   async getMigrations() {
     return {
       "001_initial": migration001Initial,
       "002_flexible_answers": migration002FlexibleAnswers,
       "003_split_tables": migration003SplitTables,
+      "004_scouts": migration004Scouts,
     };
   },
 };

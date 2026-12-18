@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { MCP_UI_MIME_TYPE, MCP_UI_RESOURCES } from "@vector/shared";
 import { createDatabase, type DbContext } from "../db/client.ts";
 import { createVectorApp } from "../http.ts";
+import { ScoutManager } from "../scouts/manager.ts";
+import { ScoutStore } from "../scouts/store.ts";
 import { VectorStore } from "../store.ts";
 
 describe("Vector Streamable HTTP MCP + Events + UI integration", () => {
@@ -22,7 +24,9 @@ describe("Vector Streamable HTTP MCP + Events + UI integration", () => {
       },
     });
     baseUrl = `http://127.0.0.1:${server.port}`;
-    app = createVectorApp({ store, baseUrl });
+    const scoutStore = new ScoutStore(ctx.db);
+    const manager = new ScoutManager(store, scoutStore, async () => ({ status: "succeeded", numTurns: 0, costUsd: 0, resultText: null, error: null }), { resolveClaude: () => null, workDir: "/tmp" });
+    app = createVectorApp({ store, scouts: { store: scoutStore, manager }, baseUrl });
   });
 
   afterEach(async () => {
@@ -93,7 +97,7 @@ describe("Vector Streamable HTTP MCP + Events + UI integration", () => {
       .filter((t) => (t as { annotations?: { readOnlyHint?: boolean } }).annotations?.readOnlyHint)
       .map((t) => t.name)
       .sort();
-    expect(readOnly).toEqual(["get_item", "list_items", "wait_for_decision"]);
+    expect(readOnly).toEqual(["get_item", "get_scout", "list_items", "list_scouts", "wait_for_decision"]);
 
     const listed = await mcpCall("resources/list", {}, sessionId);
     const uris = ((listed.json.result?.resources ?? []) as Array<{ uri: string; mimeType: string }>)

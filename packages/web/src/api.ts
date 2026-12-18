@@ -1,4 +1,14 @@
-import type { ItemDetail, ItemKind, Resolution, VectorItem } from "@vector/shared";
+import type {
+  ItemDetail,
+  ItemKind,
+  Resolution,
+  Scout,
+  ScoutDetail,
+  ScoutNotebookRevision,
+  ScoutRun,
+  ScoutRunDetail,
+  VectorItem,
+} from "@vector/shared";
 import type { ActionIntent } from "@vector/ui/lib/actions.ts";
 
 export interface LedgerEntry extends Resolution {
@@ -11,8 +21,14 @@ export interface LedgerEntry extends Resolution {
 }
 
 async function readError(res: Response, fallback: string): Promise<Error> {
-  const body = (await res.json().catch(() => ({}))) as { error?: string };
-  return new Error(body.error ?? fallback);
+  const body = (await res.json().catch(() => ({}))) as {
+    error?: string;
+    details?: { formErrors?: string[]; fieldErrors?: Record<string, string[]> };
+  };
+  // Validation errors name each field that failed.
+  const fields = Object.entries(body.details?.fieldErrors ?? {}).map(([k, v]) => `${k}: ${v.join(", ")}`);
+  const details = [...(body.details?.formErrors ?? []), ...fields];
+  return new Error(details.length ? `${body.error ?? fallback} ${details.join("; ")}` : (body.error ?? fallback));
 }
 
 export async function fetchItems(params: { kind?: ItemKind; status?: string; limit?: number }): Promise<VectorItem[]> {
@@ -84,4 +100,62 @@ export async function act(
   if (!res.ok) throw await readError(res, "The action was not saved.");
   const data = (await res.json()) as { item: VectorItem };
   return data.item;
+}
+
+// ---------- scouts ----------
+
+async function send<T>(method: string, path: string, body?: unknown, fallback = "The request failed."): Promise<T> {
+  const res = await fetch(path, {
+    method,
+    headers: body === undefined ? undefined : { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!res.ok) throw await readError(res, fallback);
+  return (await res.json()) as T;
+}
+
+const scoutPath = (id: string) => `/api/scouts/${encodeURIComponent(id)}`;
+
+export async function fetchScouts(): Promise<Scout[]> {
+  return (await send<{ scouts: Scout[] }>("GET", "/api/scouts", undefined, "Could not load scouts.")).scouts;
+}
+
+export async function fetchScout(id: string): Promise<ScoutDetail> {
+  return (await send<{ scout: ScoutDetail }>("GET", scoutPath(id), undefined, "Could not load this scout.")).scout;
+}
+
+export async function createScout(input: Record<string, unknown>): Promise<Scout> {
+  return (await send<{ scout: Scout }>("POST", "/api/scouts", input, "The scout was not saved.")).scout;
+}
+
+export async function updateScout(id: string, patch: Record<string, unknown>): Promise<Scout> {
+  return (await send<{ scout: Scout }>("PATCH", scoutPath(id), patch, "The scout was not saved.")).scout;
+}
+
+export async function deleteScout(id: string): Promise<void> {
+  await send("DELETE", scoutPath(id), undefined, "The scout was not deleted.");
+}
+
+export async function runScoutNow(id: string): Promise<{ run: ScoutRun | null; coalesced: boolean }> {
+  return send("POST", `${scoutPath(id)}/run`, undefined, "The run did not start.");
+}
+
+export async function cancelScoutRun(id: string, runId: string): Promise<void> {
+  await send("POST", `${scoutPath(id)}/runs/${encodeURIComponent(runId)}/cancel`, undefined, "The run was not cancelled.");
+}
+
+export async function fetchScoutRun(id: string, runId: string): Promise<ScoutRunDetail> {
+  return (await send<{ run: ScoutRunDetail }>("GET", `${scoutPath(id)}/runs/${encodeURIComponent(runId)}`, undefined, "Could not load this run.")).run;
+}
+
+export async function saveScoutNotebook(id: string, bodyMd: string): Promise<void> {
+  await send("PUT", `${scoutPath(id)}/notebook`, { bodyMd }, "The notebook was not saved.");
+}
+
+export async function saveScoutState(id: string, state: Record<string, unknown>): Promise<void> {
+  await send("PUT", `${scoutPath(id)}/state`, { state }, "The state was not saved.");
+}
+
+export async function fetchNotebookRevision(id: string, revision: number): Promise<ScoutNotebookRevision> {
+  return (await send<{ revision: ScoutNotebookRevision }>("GET", `${scoutPath(id)}/notebook/revisions/${revision}`, undefined, "Could not load this revision.")).revision;
 }

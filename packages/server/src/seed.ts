@@ -1,6 +1,58 @@
+import { ScoutInputSchema } from "@vector/shared";
+import type { ScoutStore } from "./scouts/store.ts";
 import type { VectorStore } from "./store.ts";
 
-export async function seedDemoData(store: VectorStore): Promise<void> {
+/** Demo scouts start off, so demo mode never starts a real run. */
+async function seedDemoScouts(scouts: ScoutStore): Promise<void> {
+  if ((await scouts.listScouts()).length > 0) return;
+  const release = await scouts.createScout(
+    ScoutInputSchema.parse({
+      name: "release-watch",
+      title: "Release watch",
+      description: "Watches the shop's releases and flags regressions after each deploy.",
+      instructions: [
+        "Watch the shop's releases.",
+        "",
+        "1. Read the latest deploys and their error rates.",
+        "2. Compare the error rate with the baseline in your state.",
+        "3. Raise an alert when the 5xx rate is more than twice the baseline for 10 minutes.",
+        "4. Keep the notebook's **Current picture** section true.",
+      ].join("\n"),
+      triggers: [{ kind: "interval", everyMinutes: 30 }, { kind: "webhook" }],
+      enabled: false,
+    }),
+  );
+  await scouts.setState(release.id, { baseline5xxRate: 0.0021, lastDeploy: "shop@2026.12.17-3" });
+  await scouts.writeNotebook(
+    release.id,
+    [
+      "## Current picture",
+      "",
+      "- **Last deploy:** `shop@2026.12.17-3`, 17 Dec, healthy.",
+      "- **5xx baseline:** 0.21 % (7-day median).",
+      "- **Open risks:** EU scheduler move waits on a decision.",
+      "",
+      "## Watch list",
+      "",
+      "- [ ] Confirm the scheduler move after approval.",
+      "- [x] Checkout monitor recovered (17 Dec).",
+    ].join("\n"),
+    { note: "Demo notebook" },
+  );
+  await scouts.createScout(
+    ScoutInputSchema.parse({
+      name: "alert-triage",
+      title: "Alert triage",
+      description: "Reads each new P0 or P1 alert and writes what it found into the alert's context.",
+      instructions: "When an alert fires, find its likely cause and record an update with the evidence.",
+      triggers: [{ kind: "event", changes: ["created"], itemKinds: ["alert"], severities: ["P0", "P1"] }],
+      enabled: false,
+    }),
+  );
+}
+
+export async function seedDemoData(store: VectorStore, scouts: ScoutStore): Promise<void> {
+  await seedDemoScouts(scouts);
   const existing = await store.listItems({ limit: 1 });
   if (existing.length > 0) return;
 

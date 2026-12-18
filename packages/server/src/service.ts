@@ -18,6 +18,8 @@ export interface ServiceOptions {
   port: number;
   dbPath: string;
   webDir: string | null;
+  /** PATH for the service, so scouts find `claude`. */
+  path: string;
 }
 
 function run(cmd: string, args: string[], allowFailure = false): { ok: boolean; out: string } {
@@ -120,6 +122,7 @@ After=network-online.target
 
 [Service]
 Type=simple
+Environment=${systemdQuote(`PATH=${opts.path}`)}
 ExecStart=${serviceArgs(opts).map(systemdQuote).join(" ")}
 Restart=on-failure
 RestartSec=5

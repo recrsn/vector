@@ -1,0 +1,474 @@
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import {
+  ListItemsInputSchema,
+  RecordAlertInputSchema,
+  RecordDecisionInputSchema,
+  RecordUpdateInputSchema,
+  type Scout,
+  type ScoutLogEntry,
+  ScoutNotifyInputSchema,
+  type ScoutRun,
+  type ScoutRunOutputs,
+  type ScoutRunTrigger,
+  type ScoutTrigger,
+  scoutSource,
+  type VectorItem,
+  WaitForDecisionInputSchema,
+} from "@vector/shared";
+import type { RunScoutParams, ScoutHost, ScoutRunOutcome } from "@vector/scouts";
+import { type StoreChangeEvent, VectorError, type VectorStore } from "../store.ts";
+import { signWebhookPayload } from "../webhook.ts";
+import type { ScoutStore } from "./store.ts";
+
+/** Runs one scout turn. Production passes `runScout` from @vector/scouts. */
+export type ScoutRunner = (params: Omit<RunScoutParams, "query">) => Promise<ScoutRunOutcome>;
+
+export interface ScoutManagerOptions {
+  /** Finds the `claude` executable. Returns null when it is not on PATH. */
+  resolveClaude: () => string | null;
+  /** Parent of each scout's default working directory. */
+  workDir: string;
+  maxConcurrent?: number;
+  /** How often to check interval triggers. */
+  tickMs?: number;
+}
+
+export interface ScoutChange {
+  type: "scout.changed" | "scout.deleted";
+  scoutId: string;
+  runId?: string;
+}
+
+const LOG_FLUSH_MS = 1500;
+
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
+function intervalMinutes(scout: Scout): number | null {
+  const minutes = scout.triggers
+    .filter((t): t is Extract<ScoutTrigger, { kind: "interval" }> => t.kind === "interval")
+    .map((t) => t.everyMinutes);
+  return minutes.length ? Math.min(...minutes) : null;
+}
+
+const CHANGE_NAMES: Record<StoreChangeEvent["type"], "created" | "updated" | "resolved"> = {
+  "item.created": "created",
+  "item.updated": "updated",
+  "item.resolved": "resolved",
+};
+
+/** True when the change matches every filter the trigger sets. */
+export function eventMatches(
+  trigger: Extract<ScoutTrigger, { kind: "event" }>,
+  change: StoreChangeEvent,
+): boolean {
+  const item = change.item;
+  if (!trigger.changes.includes(CHANGE_NAMES[change.type])) return false;
+  if (trigger.itemKinds?.length && !trigger.itemKinds.includes(item.kind)) return false;
+  if (trigger.sources?.length && !trigger.sources.includes(item.source ?? "")) return false;
+  if (trigger.categories?.length && !trigger.categories.includes(item.category)) return false;
+  if (trigger.severities?.length && !trigger.severities.includes(item.severity)) return false;
+  return true;
+}
+
+interface ActiveRun {
+  runId: string;
+  scoutId: string;
+  controller: AbortController;
+}
+
+/**
+ * Starts scout runs from triggers, one run per scout at a time. A trigger
+ * that fires while its scout is queued or running is folded into one
+ * follow-up run.
+ */
+export class ScoutManager {
+  private readonly queue: { scoutId: string; runId: string }[] = [];
+  private readonly active = new Map<string, ActiveRun>();
+  /** One follow-up trigger per busy scout; the newest wins. */
+  private readonly pending = new Map<string, ScoutRunTrigger>();
+  private readonly lastEventRun = new Map<string, number>();
+  private readonly listeners = new Set<(change: ScoutChange) => void>();
+  private readonly running = new Set<Promise<void>>();
+  private unsubscribeStore: (() => void) | null = null;
+  private ticker: ReturnType<typeof setInterval> | null = null;
+  private closed = false;
+
+  constructor(
+    private readonly store: VectorStore,
+    private readonly scouts: ScoutStore,
+    private readonly runner: ScoutRunner,
+    private readonly options: ScoutManagerOptions,
+  ) {}
+
+  /** Recover from a restart, then start listening for triggers. */
+  async start(): Promise<void> {
+    await this.scouts.interruptActiveRuns();
+    for (const scout of await this.scouts.listScouts()) await this.reschedule(scout);
+    this.unsubscribeStore = this.store.onChange((change) => {
+      void this.handleItemChange(change).catch((err) => console.error("scout event trigger failed:", err));
+    });
+    this.ticker = setInterval(() => void this.tick().catch((err) => console.error("scout tick failed:", err)), this.options.tickMs ?? 15_000);
+  }
+
+  /** Stop triggers and cancel running scouts. Waits for runs to record their end. */
+  async close(): Promise<void> {
+    this.closed = true;
+    this.unsubscribeStore?.();
+    if (this.ticker) clearInterval(this.ticker);
+    for (const run of this.active.values()) run.controller.abort("Vector is shutting down.");
+    await Promise.allSettled([...this.running]);
+  }
+
+  onChange(listener: (change: ScoutChange) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  private emit(change: ScoutChange): void {
+    for (const listener of this.listeners) listener(change);
+  }
+
+  /** Set or clear the next interval run after a config change. */
+  async reschedule(scout: Scout): Promise<void> {
+    const minutes = scout.enabled ? intervalMinutes(scout) : null;
+    if (minutes === null) {
+      if (scout.nextRunAt) await this.scouts.setNextRunAt(scout.id, null);
+      return;
+    }
+    const due = new Date(Date.now() + minutes * 60_000);
+    // Keep an earlier due time, so a config edit does not push the run back.
+    if (scout.nextRunAt && new Date(scout.nextRunAt) <= due) return;
+    await this.scouts.setNextRunAt(scout.id, due.toISOString());
+  }
+
+  async afterConfigChange(scoutId: string): Promise<void> {
+    const scout = await this.scouts.getScout(scoutId);
+    await this.reschedule(scout);
+    this.emit({ type: "scout.changed", scoutId });
+  }
+
+  notifyDeleted(scoutId: string): void {
+    for (const run of this.active.values()) {
+      if (run.scoutId === scoutId) run.controller.abort("The scout was deleted.");
+    }
+    this.pending.delete(scoutId);
+    this.emit({ type: "scout.deleted", scoutId });
+  }
+
+  /**
+   * Start a run, or fold the trigger into a follow-up when the scout is busy.
+   * Only manual runs start a scout that is off.
+   */
+  async dispatch(
+    scoutId: string,
+    trigger: ScoutRunTrigger,
+  ): Promise<{ run: ScoutRun | null; coalesced: boolean; skipped?: string }> {
+    if (this.closed) return { run: null, coalesced: false, skipped: "Vector is shutting down." };
+    const scout = await this.scouts.getScout(scoutId);
+    if (!scout.enabled && trigger.kind !== "manual") {
+      return { run: null, coalesced: false, skipped: "The scout is off." };
+    }
+    const busy =
+      [...this.active.values()].some((r) => r.scoutId === scout.id) || this.queue.some((q) => q.scoutId === scout.id);
+    if (busy) {
+      this.pending.set(scout.id, trigger);
+      return { run: null, coalesced: true };
+    }
+    const run = await this.scouts.createRun(scout.id, trigger);
+    this.queue.push({ scoutId: scout.id, runId: run.id });
+    this.emit({ type: "scout.changed", scoutId: scout.id, runId: run.id });
+    this.pump();
+    return { run, coalesced: false };
+  }
+
+  cancel(runId: string): boolean {
+    const active = [...this.active.values()].find((r) => r.runId === runId);
+    if (active) {
+      active.controller.abort("Cancelled by the person.");
+      return true;
+    }
+    const queued = this.queue.findIndex((q) => q.runId === runId);
+    if (queued !== -1) {
+      const [entry] = this.queue.splice(queued, 1);
+      void this.scouts
+        .updateRun(runId, { status: "cancelled", finishedAt: nowIso(), error: "Cancelled before it started." })
+        .then(() => this.emit({ type: "scout.changed", scoutId: entry!.scoutId, runId }));
+      return true;
+    }
+    return false;
+  }
+
+  /** Resolves when no run is queued or running. For tests and shutdown. */
+  async idle(): Promise<void> {
+    while (this.queue.length || this.running.size) {
+      await Promise.allSettled([...this.running]);
+      await Promise.resolve();
+    }
+  }
+
+  private pump(): void {
+    const max = this.options.maxConcurrent ?? 2;
+    while (!this.closed && this.active.size < max && this.queue.length) {
+      const next = this.queue.shift()!;
+      const controller = new AbortController();
+      this.active.set(next.runId, { ...next, controller });
+      const task = this.execute(next.scoutId, next.runId, controller).finally(() => {
+        this.active.delete(next.runId);
+        const follow = this.pending.get(next.scoutId);
+        if (follow && !this.closed) {
+          this.pending.delete(next.scoutId);
+          // Tracked as running work until it is queued, so idle() waits for it.
+          const queued: Promise<void> = this.dispatch(next.scoutId, follow)
+            .then(() => undefined)
+            .catch((err) => console.error("scout follow-up failed:", err))
+            .finally(() => this.running.delete(queued));
+          this.running.add(queued);
+        }
+        this.running.delete(task);
+        this.pump();
+      });
+      this.running.add(task);
+    }
+  }
+
+  private async execute(scoutId: string, runId: string, controller: AbortController): Promise<void> {
+    const scout = await this.scouts.findScout(scoutId);
+    if (!scout) return;
+    const run = await this.scouts.getRun(runId);
+    const log: ScoutLogEntry[] = [];
+    const outputs: ScoutRunOutputs = { itemIds: [], webhooksSent: 0, notebookRevisions: [] };
+    let flushTimer: ReturnType<typeof setTimeout> | null = null;
+    const flush = async () => {
+      if (flushTimer) clearTimeout(flushTimer);
+      flushTimer = null;
+      await this.scouts.updateRun(runId, { log, outputs });
+      this.emit({ type: "scout.changed", scoutId, runId });
+    };
+    const host = this.createHost(scout, runId, outputs, (entry) => {
+      log.push({ at: nowIso(), ...entry });
+      flushTimer ??= setTimeout(() => void flush(), LOG_FLUSH_MS);
+    });
+
+    await this.scouts.updateRun(runId, { status: "running", startedAt: nowIso() });
+    this.emit({ type: "scout.changed", scoutId, runId });
+
+    const timeout = setTimeout(
+      () => controller.abort(`Timed out after ${scout.timeoutMinutes} minutes.`),
+      scout.timeoutMinutes * 60_000,
+    );
+    let outcome: ScoutRunOutcome;
+    const claudePath = this.options.resolveClaude();
+    if (!claudePath) {
+      outcome = {
+        status: "failed",
+        numTurns: null,
+        costUsd: null,
+        resultText: null,
+        error: "The claude executable is not on PATH. Install Claude Code and restart Vector with claude on its PATH.",
+      };
+    } else {
+      const cwd = scout.cwd ?? join(this.options.workDir, scout.name);
+      mkdirSync(cwd, { recursive: true });
+      outcome = await this.runner({
+        scout,
+        run,
+        previousRun: await this.scouts.previousRun(scoutId, runId),
+        host,
+        claudePath,
+        cwd,
+        signal: controller.signal,
+      });
+    }
+    clearTimeout(timeout);
+    // A timeout aborts the run; report it as a failure, not a cancel.
+    const reason = controller.signal.reason;
+    if (outcome.status === "cancelled" && typeof reason === "string" && reason.startsWith("Timed out")) {
+      outcome = { ...outcome, status: "failed", error: reason };
+    }
+    if (outcome.error) log.push({ at: nowIso(), type: "error", text: outcome.error });
+
+    if (flushTimer) clearTimeout(flushTimer);
+    // The scout may be gone (deleted mid-run); its runs went with it.
+    if (!(await this.scouts.findScout(scoutId))) return;
+    await this.scouts.updateRun(runId, {
+      status: outcome.status,
+      finishedAt: nowIso(),
+      numTurns: outcome.numTurns,
+      costUsd: outcome.costUsd,
+      resultText: outcome.resultText,
+      error: outcome.error,
+      outputs,
+      log,
+    });
+    this.emit({ type: "scout.changed", scoutId, runId });
+  }
+
+  /** The Vector side of a run: every write is tagged with the scout and run. */
+  private createHost(
+    scout: Scout,
+    runId: string,
+    outputs: ScoutRunOutputs,
+    log: ScoutHost["log"],
+  ): ScoutHost {
+    const source = scoutSource(scout.name);
+    const tag = (input: Record<string, unknown>) => {
+      const dedupeKey = typeof input.dedupeKey === "string" ? input.dedupeKey : undefined;
+      return {
+        ...input,
+        source,
+        category: input.category ?? "scout",
+        // Keys are per scout, so two scouts cannot collide.
+        ...(dedupeKey ? { dedupeKey: dedupeKey.startsWith(`${source}:`) ? dedupeKey : `${source}:${dedupeKey}` } : {}),
+        metadata: { ...(input.metadata as Record<string, unknown> | undefined), scout: scout.name, scoutRunId: runId },
+      };
+    };
+    const recorded = (item: VectorItem) => {
+      if (!outputs.itemIds.includes(item.id)) outputs.itemIds.push(item.id);
+    };
+    const scouts = this.scouts;
+    const store = this.store;
+
+    return {
+      async readNotebook() {
+        const current = await scouts.getScout(scout.id);
+        return { bodyMd: current.notebookMd, revision: current.notebookRevision };
+      },
+      async writeNotebook(bodyMd, note) {
+        const revision = await scouts.writeNotebook(scout.id, bodyMd, { runId, note: note ?? null });
+        if (!outputs.notebookRevisions.includes(revision)) outputs.notebookRevisions.push(revision);
+        return { revision };
+      },
+      async getState() {
+        return (await scouts.getScout(scout.id)).state;
+      },
+      async setState(state) {
+        await scouts.setState(scout.id, state);
+      },
+      async recordAlert(input) {
+        const res = await store.recordAlert(RecordAlertInputSchema.parse(tag(input)));
+        recorded(res.item);
+        return { itemId: res.item.id, status: res.item.status, deduplicated: res.deduplicated, reopened: res.reopened };
+      },
+      async recordUpdate(input) {
+        const res = await store.recordUpdate(RecordUpdateInputSchema.parse(tag(input)));
+        recorded(res.item);
+        return { itemId: res.item.id, status: res.item.status, deduplicated: res.deduplicated };
+      },
+      async recordDecision(input) {
+        const { waitSeconds, ...parsed } = RecordDecisionInputSchema.parse(tag(input));
+        const res = await store.recordDecision(parsed);
+        recorded(res.item);
+        if (!waitSeconds) return { itemId: res.item.id, status: res.item.status, deduplicated: res.deduplicated };
+        const waited = await store.waitForDecision(res.item.id, waitSeconds * 1000);
+        return {
+          itemId: res.item.id,
+          status: waited.item.status,
+          timedOut: waited.timedOut,
+          resolution: waited.item.latestResolution,
+        };
+      },
+      async waitForDecision(itemId, timeoutSeconds) {
+        const input = WaitForDecisionInputSchema.parse({ itemId, timeoutSeconds });
+        const waited = await store.waitForDecision(input.itemId, input.timeoutSeconds * 1000);
+        return {
+          itemId,
+          status: waited.item.status,
+          timedOut: waited.timedOut,
+          resolution: waited.item.latestResolution,
+        };
+      },
+      async listItems(input) {
+        return { items: await store.listItems(ListItemsInputSchema.parse(input)) };
+      },
+      async getItem(itemId) {
+        const item = await store.getItem({ itemId });
+        if (!item) throw new VectorError(`Item not found: ${itemId}`, "NOT_FOUND", 404);
+        return item;
+      },
+      async notify(input) {
+        const parsed = ScoutNotifyInputSchema.parse(input);
+        const res = await store.recordUpdate(
+          RecordUpdateInputSchema.parse(
+            tag({
+              ...parsed,
+              category: "notification",
+              // The web app shows a desktop notification for these.
+              metadata: { ...parsed.metadata, notify: true },
+            }),
+          ),
+        );
+        recorded(res.item);
+        return { itemId: res.item.id, deduplicated: res.deduplicated };
+      },
+      async sendWebhook(target, event, payload) {
+        const hook = scout.webhooks.find((w) => w.name === target);
+        if (!hook) {
+          const names = scout.webhooks.map((w) => w.name).join(", ") || "none";
+          throw new Error(`No webhook target named ${target}. Targets: ${names}.`);
+        }
+        const body = JSON.stringify({ scout: scout.name, runId, event, payload, sentAt: nowIso() });
+        const headers: Record<string, string> = {
+          "content-type": "application/json",
+          "x-vector-event": event,
+          "x-vector-scout": scout.name,
+        };
+        if (hook.secret) headers["x-vector-signature-256"] = `sha256=${await signWebhookPayload(hook.secret, body)}`;
+        const res = await fetch(hook.url, { method: "POST", headers, body, signal: AbortSignal.timeout(10_000) });
+        if (!res.ok) throw new Error(`The webhook answered ${res.status} ${res.statusText}.`);
+        outputs.webhooksSent += 1;
+        return { status: res.status };
+      },
+      log,
+    };
+  }
+
+  private async handleItemChange(change: StoreChangeEvent): Promise<void> {
+    if (this.closed) return;
+    const scouts = await this.scouts.listScouts();
+    for (const scout of scouts) {
+      if (!scout.enabled) continue;
+      // A scout never wakes itself.
+      if (change.item.source === scoutSource(scout.name)) continue;
+      const trigger = scout.triggers.find(
+        (t): t is Extract<ScoutTrigger, { kind: "event" }> => t.kind === "event" && eventMatches(t, change),
+      );
+      if (!trigger) continue;
+      const last = this.lastEventRun.get(scout.id) ?? 0;
+      if (Date.now() - last < trigger.cooldownSeconds * 1000) continue;
+      this.lastEventRun.set(scout.id, Date.now());
+      const item = change.item;
+      await this.dispatch(scout.id, {
+        kind: "event",
+        detail: {
+          change: CHANGE_NAMES[change.type],
+          itemId: item.id,
+          kind: item.kind,
+          title: item.title,
+          summary: item.summary,
+          status: item.status,
+          severity: item.severity,
+          category: item.category,
+          source: item.source,
+        },
+      });
+    }
+  }
+
+  /** Start interval runs that are due. */
+  async tick(now = new Date()): Promise<void> {
+    if (this.closed) return;
+    for (const scout of await this.scouts.listScouts()) {
+      if (!scout.enabled || !scout.nextRunAt || new Date(scout.nextRunAt) > now) continue;
+      const minutes = intervalMinutes(scout);
+      if (minutes === null) {
+        await this.scouts.setNextRunAt(scout.id, null);
+        continue;
+      }
+      await this.scouts.setNextRunAt(scout.id, new Date(now.getTime() + minutes * 60_000).toISOString());
+      await this.dispatch(scout.id, { kind: "interval", detail: { everyMinutes: minutes, dueAt: scout.nextRunAt } });
+    }
+  }
+}
