@@ -3,12 +3,12 @@ import { Markdown } from "@vector/ui/components/Markdown.tsx";
 import { Button } from "@vector/ui/components/ui/button";
 import { Textarea } from "@vector/ui/components/ui/textarea";
 import { clockTime, timeAgo } from "@vector/ui/lib/format.ts";
-import { MessageSquare, Pause, Pencil, Play, Power, Plus, Settings2, Siren, Trash2 } from "lucide-react";
+import { Pause, Pencil, Play, Power, Plus, Settings2, Siren, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { PageHeader } from "../components/PageHeader.tsx";
 import { BackBar } from "./Inbox.tsx";
-import { NOTEBOOK_BLOCKS } from "./NotebookViz.tsx";
+import { NOTEBOOK_BLOCKS, NOTEBOOK_GROUPS } from "./NotebookViz.tsx";
 import { ScoutChat } from "./ScoutChat.tsx";
 import { ScoutTimeline } from "./ScoutTimeline.tsx";
 
@@ -158,7 +158,7 @@ function Notebook({ scout, onSave }: { scout: ScoutDetail; onSave: (bodyMd: stri
           </div>
         </>
       ) : scout.notebookMd.trim() ? (
-        <Markdown source={scout.notebookMd} blocks={NOTEBOOK_BLOCKS} />
+        <Markdown source={scout.notebookMd} blocks={NOTEBOOK_BLOCKS} groups={NOTEBOOK_GROUPS} />
       ) : null}
     </div>
   );
@@ -167,7 +167,6 @@ function Notebook({ scout, onSave }: { scout: ScoutDetail; onSave: (bodyMd: stri
 export interface ScoutActions {
   toggle: (scout: Scout, enabled: boolean) => Promise<void>;
   run: (scout: Scout) => Promise<void>;
-  edit: (scout: Scout) => void;
   remove: (scout: Scout) => Promise<void>;
   saveNotebook: (scout: Scout, bodyMd: string) => Promise<void>;
 }
@@ -177,7 +176,7 @@ function ScoutPane({ scout, actions }: { scout: ScoutDetail; actions: ScoutActio
   const busy = scout.status !== "idle";
   const h = health(scout);
   return (
-    <article className="grid gap-6">
+    <article className="grid gap-6 pb-32">
       <header className="grid gap-2">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <h2 className="font-heading text-xl font-semibold tracking-tight">{scout.title}</h2>
@@ -195,6 +194,20 @@ function ScoutPane({ scout, actions }: { scout: ScoutDetail; actions: ScoutActio
               <Settings2 />
               Settings
             </Button>
+            {confirmDelete ? (
+              <>
+                <Button size="sm" variant="destructive" onClick={() => void actions.remove(scout)}>
+                  Delete {scout.name} and its runs
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setConfirmDelete(false)}>
+                  Keep
+                </Button>
+              </>
+            ) : (
+              <Button size="icon-sm" variant="ghost" aria-label="Delete scout" onClick={() => setConfirmDelete(true)}>
+                <Trash2 />
+              </Button>
+            )}
           </div>
         </div>
         <p className="flex flex-wrap items-center gap-x-3 text-sm">
@@ -205,33 +218,13 @@ function ScoutPane({ scout, actions }: { scout: ScoutDetail; actions: ScoutActio
           </span>
         </p>
         {scout.description && <p className="text-sm text-ink-soft">{scout.description}</p>}
-        <div className="flex flex-wrap gap-1">
-          <Button size="sm" variant="ghost" onClick={() => actions.edit(scout)}>
-            <MessageSquare />
-            Refine with Claude
-          </Button>
-          {confirmDelete ? (
-            <>
-              <Button size="sm" variant="destructive" onClick={() => void actions.remove(scout)}>
-                Delete {scout.name} and its runs
-              </Button>
-              <Button size="sm" variant="ghost" onClick={() => setConfirmDelete(false)}>
-                Keep
-              </Button>
-            </>
-          ) : (
-            <Button size="sm" variant="ghost" aria-label="Delete scout" onClick={() => setConfirmDelete(true)}>
-              <Trash2 />
-            </Button>
-          )}
-        </div>
       </header>
       <Notebook scout={scout} onSave={(md) => actions.saveNotebook(scout, md)} />
-      <ScoutChat key={scout.id} scout={scout} />
       <section className="grid gap-3">
         <h3 className="text-sm font-medium">Timeline</h3>
         <ScoutTimeline events={scout.timeline} scoutName={scout.name} />
       </section>
+      <ScoutChat key={scout.id} scout={scout} />
     </article>
   );
 }

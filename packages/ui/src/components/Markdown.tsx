@@ -186,15 +186,41 @@ function blockToken(token: Token, key: string): ReactNode {
 
 /** Renders a top-level fenced block by its language, such as ```chart. */
 export type CodeBlockRenderers = Record<string, (text: string) => ReactNode>;
+/** Lays out a run of consecutive blocks of one language, such as a grid of charts. */
+export type CodeBlockGroups = Record<string, (items: ReactNode[]) => ReactNode>;
 
-export function Markdown({ source, className = "", blocks }: { source: string; className?: string; blocks?: CodeBlockRenderers }) {
+export function Markdown({
+  source,
+  className = "",
+  blocks,
+  groups,
+}: {
+  source: string;
+  className?: string;
+  blocks?: CodeBlockRenderers;
+  groups?: CodeBlockGroups;
+}) {
   const tokens = Lexer.lex(source, { gfm: true, breaks: false });
-  return (
-    <div className={`md space-y-2.5 text-ink-soft ${className}`}>
-      {tokens.map((token, i) => {
-        const render = token.type === "code" ? blocks?.[(token as Tokens.Code).lang ?? ""] : undefined;
-        return render ? <Fragment key={`b${i}`}>{render((token as Tokens.Code).text)}</Fragment> : blockToken(token, `${i}.`);
-      })}
-    </div>
-  );
+  const lang = (token: Token) => (token.type === "code" && blocks?.[(token as Tokens.Code).lang ?? ""] ? (token as Tokens.Code).lang! : null);
+  const out: ReactNode[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i]!;
+    const kind = lang(token);
+    if (!kind) {
+      out.push(blockToken(token, `${i}.`));
+      continue;
+    }
+    // Gather the run of blocks of this language, skipping blank lines between them.
+    const items: ReactNode[] = [];
+    let j = i;
+    for (; j < tokens.length; j++) {
+      const t = tokens[j]!;
+      if (t.type === "space") continue;
+      if (lang(t) !== kind) break;
+      items.push(<Fragment key={j}>{blocks![kind]!((t as Tokens.Code).text)}</Fragment>);
+    }
+    out.push(<Fragment key={`b${i}`}>{groups?.[kind] ? groups[kind](items) : items}</Fragment>);
+    i = j - 1;
+  }
+  return <div className={`md space-y-2.5 text-ink-soft ${className}`}>{out}</div>;
 }

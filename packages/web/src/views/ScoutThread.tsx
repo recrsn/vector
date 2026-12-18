@@ -205,7 +205,8 @@ export function ScoutConversation({
   placeholder,
   empty,
   dock,
-  inline = false,
+  floating = false,
+  panelHeader,
   since = 0,
   onSend,
   onStop,
@@ -217,8 +218,13 @@ export function ScoutConversation({
   empty?: ReactNode;
   /** Docked above the message box, such as the scout's summary. */
   dock?: ReactNode;
-  /** Inside another page: the box sits under the messages and the page does not follow new content. */
-  inline?: boolean;
+  /**
+   * Floating over another page: the messages open in a panel above the box
+   * that scrolls on its own, and the page does not follow new content.
+   */
+  floating?: boolean;
+  /** Floating only: the top row of the message panel. */
+  panelHeader?: ReactNode;
   /** Show only messages after this seq, such as those sent since the page opened. */
   since?: number;
   onSend: (message: string) => Promise<void>;
@@ -245,27 +251,47 @@ export function ScoutConversation({
     }
   };
 
-  // Follow new content, unless the person has scrolled up to read.
-  const listRef = useRef<HTMLOListElement>(null);
+  // Follow new content, unless the person has scrolled up to read. The page
+  // scrolls the window; floating, the panel scrolls itself.
+  const panelRef = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
   useEffect(() => {
-    if (inline) return;
+    if (floating) return;
     const onScroll = () => {
       atBottom.current = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 120;
     };
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
-  }, [inline]);
+  }, [floating]);
   useLayoutEffect(() => {
-    if (!inline && atBottom.current) window.scrollTo({ top: document.documentElement.scrollHeight });
-  }, [messages.length, live.text, live.tool, running]);
+    if (!atBottom.current) return;
+    if (!floating) window.scrollTo({ top: document.documentElement.scrollHeight });
+    else if (panelRef.current) panelRef.current.scrollTop = panelRef.current.scrollHeight;
+  }, [floating, messages.length, live.text, live.tool, running]);
 
   // A question counts as answered once the person writes after it.
   const answerAfter = (seq: number) => messages.find((m) => m.seq > seq && m.role === "person")?.text ?? null;
 
   return (
-    <div className={cn("flex flex-col", !inline && "min-h-[60dvh]")}>
-            <ol ref={listRef} className={cn("grid flex-1 content-start gap-5", inline ? (list.length || running ? "pb-4" : "hidden") : "pt-2 pb-6")}>
+    <div className={cn("flex flex-col", floating ? "gap-2" : "min-h-[60dvh]")}>
+      {(!floating || list.length > 0 || running) && (
+        <div
+          className={cn(
+            floating &&
+              "flex max-h-[min(55dvh,36rem)] flex-col overflow-hidden rounded-3xl border border-border/60 bg-popover/85 shadow-[0_16px_48px_-12px_rgb(0_0_0/0.6)] backdrop-blur-xl backdrop-saturate-150 animate-in fade-in-0 slide-in-from-bottom-2 duration-200 motion-reduce:animate-none",
+          )}
+        >
+          {floating && panelHeader}
+          <div
+            ref={panelRef}
+            onScroll={(e) => {
+              if (!floating) return;
+              const el = e.currentTarget;
+              atBottom.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 40;
+            }}
+            className={cn(floating && "overflow-y-auto overscroll-contain px-4 pb-4")}
+          >
+            <ol className={cn("grid flex-1 content-start gap-5", floating ? "pt-1" : "pt-2 pb-6")}>
               {list.length === 0 && empty && <li>{empty}</li>}
               {list.map((b) => (
                 <li key={b.kind === "message" ? b.message.seq : `t${b.seq}`} className="min-w-0">
@@ -302,45 +328,78 @@ export function ScoutConversation({
                 </li>
               )}
             </ol>
+          </div>
+        </div>
+      )}
 
       <form
-        className={cn("grid gap-2", !inline && "sticky bottom-0 bg-gradient-to-t from-background from-85% to-transparent pt-6 pb-4")}
+        className={cn("grid gap-2", !floating && "sticky bottom-0 bg-gradient-to-t from-background from-85% to-transparent pt-6 pb-4")}
         onSubmit={(e) => {
           e.preventDefault();
           void submit(text);
         }}
       >
         {dock}
-        <InputGroup className="bg-card">
-          <InputGroupTextarea
-            aria-label="Message to Claude"
-            placeholder={running ? "Claude is working. You can stop it." : placeholder}
-            rows={2}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                void submit(text);
-              }
-            }}
-            className="max-h-48"
-          />
-          <InputGroupAddon align="block-end" className="justify-between">
-            <span className="text-xs text-muted-foreground tabular-nums">
-              {thread && thread.costUsd > 0 ? `$${thread.costUsd.toFixed(2)} so far` : ""}
-            </span>
-            {running ? (
-              <InputGroupButton size="icon-sm" variant="outline" aria-label="Stop Claude" onClick={() => void onStop()}>
-                <Square />
-              </InputGroupButton>
-            ) : (
-              <InputGroupButton type="submit" size="icon-sm" variant="default" aria-label="Send" disabled={!text.trim() || sending}>
-                <ArrowUp />
-              </InputGroupButton>
-            )}
-          </InputGroupAddon>
-        </InputGroup>
+        {floating ? (
+          <InputGroup className="items-end rounded-[1.75rem] border-border/60 bg-popover/85 dark:bg-secondary/85 shadow-[0_12px_40px_-8px_rgb(0_0_0/0.55),0_2px_8px_rgb(0_0_0/0.25)] backdrop-blur-xl backdrop-saturate-150">
+            <InputGroupTextarea
+              aria-label="Message to Claude"
+              placeholder={running ? "Claude is working. You can stop it." : placeholder}
+              rows={1}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  void submit(text);
+                }
+              }}
+              className="max-h-40 min-h-0 py-3.5 pl-5 text-[0.9375rem]"
+            />
+            <InputGroupAddon align="inline-end" className="self-end pb-2 pr-2">
+              {running ? (
+                <InputGroupButton size="icon-sm" variant="outline" className="size-9 rounded-full" aria-label="Stop Claude" onClick={() => void onStop()}>
+                  <Square />
+                </InputGroupButton>
+              ) : (
+                <InputGroupButton type="submit" size="icon-sm" variant="default" className="size-9 rounded-full" aria-label="Send" disabled={!text.trim() || sending}>
+                  <ArrowUp />
+                </InputGroupButton>
+              )}
+            </InputGroupAddon>
+          </InputGroup>
+        ) : (
+          <InputGroup className="bg-card">
+            <InputGroupTextarea
+              aria-label="Message to Claude"
+              placeholder={running ? "Claude is working. You can stop it." : placeholder}
+              rows={2}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  void submit(text);
+                }
+              }}
+              className="max-h-48"
+            />
+            <InputGroupAddon align="block-end" className="justify-between">
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {thread && thread.costUsd > 0 ? `$${thread.costUsd.toFixed(2)} so far` : ""}
+              </span>
+              {running ? (
+                <InputGroupButton size="icon-sm" variant="outline" aria-label="Stop Claude" onClick={() => void onStop()}>
+                  <Square />
+                </InputGroupButton>
+              ) : (
+                <InputGroupButton type="submit" size="icon-sm" variant="default" aria-label="Send" disabled={!text.trim() || sending}>
+                  <ArrowUp />
+                </InputGroupButton>
+              )}
+            </InputGroupAddon>
+          </InputGroup>
+        )}
       </form>
     </div>
   );

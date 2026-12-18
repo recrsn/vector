@@ -1,5 +1,5 @@
 import { type NotebookChart, NotebookChartSchema, NotebookStatsSchema } from "@vector/shared";
-import type { CodeBlockRenderers } from "@vector/ui/components/Markdown.tsx";
+import type { CodeBlockGroups, CodeBlockRenderers } from "@vector/ui/components/Markdown.tsx";
 import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from "@vector/ui/components/ui/chart";
 import { clockTime, dayLabel } from "@vector/ui/lib/format.ts";
 import { cn } from "cn";
@@ -183,6 +183,16 @@ function ChartView({ spec }: { spec: NotebookChart }) {
     </figure>
   );
 }
+
+/** Charts side by side: two to a row, three on wide screens when there are three or more. */
+export const NOTEBOOK_GROUPS: CodeBlockGroups = {
+  chart: (items) =>
+    items.length === 1 ? (
+      items
+    ) : (
+      <div className={cn("grid gap-3 md:grid-cols-2", items.length >= 3 && "xl:grid-cols-3")}>{items}</div>
+    ),
+};
 
 /** The notebook's visual blocks: ```stats and ```chart. */
 export const NOTEBOOK_BLOCKS: CodeBlockRenderers = {

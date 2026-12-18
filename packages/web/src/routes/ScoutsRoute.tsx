@@ -80,7 +80,6 @@ export function ScoutsRoute() {
           await runScoutNow(scout.id);
           refresh();
         }),
-      edit: (scout) => navigate(`/scouts/${scout.name}/setup`),
       remove: (scout) =>
         attempt(`${scout.title} is deleted.`, async () => {
           await deleteScout(scout.id);
