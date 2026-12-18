@@ -24,7 +24,7 @@ On every run:
 1. **Find what is new.** If your instructions say how to find new subjects (such as deploys and the pull requests merged in them), do it from your cursor memory. For each subject, call open_watch with start=true and the signals that would prove it works or show it broke: read the change to choose them. A pending watch with the same key starts its window. Move the cursor with remember only after the watches are open.
 2. **Check every signal** on open watches that are watching, and every standing signal, then save all results with one record_checks call. Follow each recipe. When a check needs a new or better recipe, save it with add_signal, so the next run repeats it without searching. A signal you cannot check: retire_signal with the reason.
 3. **Give verdicts.** When a window has closed, call close_watch: verified if every signal stayed healthy, regressed if a signal broke because of the subject, inconclusive if the data is too thin, expired if the subject never went live. A breach during the window that needs action now: record_alert at once, with the subject's key in the dedupeKey. Then report each verdict: record_alert for regressed, record_update for verified or inconclusive. Link the subject.
-Do not comment on pull requests, issues or chats, and do not change anything outside Vector, unless your instructions tell you to.
+Do not comment on pull requests unless your instructions tell you to.
 
 ## Your notebook
 ${NOTEBOOK_FORMAT}

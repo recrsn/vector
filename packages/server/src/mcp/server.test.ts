@@ -150,6 +150,44 @@ describe("Vector Streamable HTTP MCP + Events + UI integration", () => {
     expect(listResult._meta?.ui?.resourceUri).toBe(MCP_UI_RESOURCES.list);
   });
 
+  it("track_signal adds a signal to a pending watch and repeats idempotently, ignoring key case", async () => {
+    const { sessionId } = await mcpCall("initialize", {});
+    await mcpCall(
+      "tools/call",
+      { name: "save_scout", arguments: { name: "release", title: "Release", instructions: "Verify releases." } },
+      sessionId,
+    );
+    const track = (key: string) =>
+      mcpCall(
+        "tools/call",
+        {
+          name: "track_signal",
+          arguments: {
+            scout: "release",
+            watch: { key, title: "#812 Retry checkout" },
+            signal: { name: "Checkout 5xx rate", expect: "below 0.5%" },
+            requestedBy: "release-bot",
+          },
+        },
+        sessionId,
+      );
+    type Tracked = {
+      created: boolean;
+      watchCreated: boolean;
+      watch: { id: string; key: string; status: string; signals: { requestedBy: unknown }[] };
+    };
+    const first = (await track("pr:Acme/Shop#812")).json.result?.structuredContent as Tracked;
+    expect(first.created).toBe(true);
+    expect(first.watch).toMatchObject({ key: "pr:acme/shop#812", status: "pending" });
+    expect(first.watch.signals[0]?.requestedBy).toEqual({ kind: "agent", name: "release-bot" });
+
+    const again = (await track("pr:acme/shop#812")).json.result?.structuredContent as Tracked;
+    expect(again.created).toBe(false);
+    expect(again.watchCreated).toBe(false);
+    expect(again.watch.id).toBe(first.watch.id);
+    expect(again.watch.signals).toHaveLength(1);
+  });
+
   it("pushes decision.resolved over MCP SSE stream and supports cursor-based events/poll", async () => {
     const init = await mcpCall("initialize", {});
     const sessionId = init.sessionId;

@@ -125,7 +125,9 @@ export class WatchStore {
     return rows.map((r) => mapWatch(r, signals.get(r.id) ?? []));
   }
 
-  private async watchRow(scoutId: string, ref: string): Promise<ScoutWatchRow> {
+  /** A watch by id or key. Keys are stored lowercase; ids are lowercase too. */
+  private async watchRow(scoutId: string, rawRef: string): Promise<ScoutWatchRow> {
+    const ref = rawRef.trim().toLowerCase();
     const row = await this.db
       .selectFrom("scout_watches")
       .selectAll()

@@ -5,7 +5,8 @@ import { z } from "zod";
  *
  * A watch is one subject to verify, such as a pull request in a deploy. Its
  * key is the subject's canonical name, such as `pr:org/repo#812`, so every
- * agent that names the same subject reaches the same watch. A watch is
+ * agent that names the same subject reaches the same watch. Keys are
+ * lowercase, as GitHub owner and repo names ignore case. A watch is
  * pending until its window starts (the deploy is seen), then watching until
  * the scout gives a verdict.
  *
@@ -43,6 +44,7 @@ export const DEFAULT_WATCH_WINDOW_MINUTES = 120;
 const key = z
   .string()
   .trim()
+  .toLowerCase()
   .min(1)
   .max(240)
   .describe("Canonical subject name, such as pr:org/repo#812 or deploy:prod/2026-12-19T10:00Z.");
