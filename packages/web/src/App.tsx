@@ -58,6 +58,7 @@ export function Layout() {
   const [loaded, setLoaded] = useState(false);
   const [reloads, setReloads] = useState(0);
   const [scoutReloads, setScoutReloads] = useState(0);
+  const [threadReloads, setThreadReloads] = useState(0);
   const [offline, setOffline] = useState(false);
   const [overlay, setOverlay] = useState<"commands" | "shortcuts" | null>(null);
   const [theme, setTheme] = useTheme();
@@ -131,6 +132,7 @@ export function Layout() {
     };
     es.addEventListener("scout.changed", onScout);
     es.addEventListener("scout.deleted", onScout);
+    es.addEventListener("thread.changed", () => setThreadReloads((n) => n + 1));
     es.addEventListener("item.updated", (event) => {
       onChange();
       try {
@@ -276,6 +278,7 @@ export function Layout() {
     updates,
     reloads,
     scoutReloads,
+    threadReloads,
     reload,
     act: handleAct,
   };

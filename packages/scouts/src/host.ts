@@ -44,3 +44,45 @@ export interface ScoutRunOutcome {
   resultText: string | null;
   error: string | null;
 }
+
+/**
+ * What the authoring agent may do. The server implements it, bound to one
+ * setup thread. Arguments arrive as the model sent them; the host validates.
+ */
+export interface SetupHost {
+  /** The thread's scout, or null before the agent creates it. */
+  getScout(): Promise<Scout | null>;
+  /** Create the scout (off) or patch it. Returns the saved scout. */
+  saveScout(input: Record<string, unknown>): Promise<Scout>;
+  writeNotebook(bodyMd: string, note?: string): Promise<{ revision: number }>;
+  setState(state: Record<string, unknown>): Promise<void>;
+  /** Start a manual run of the scout. */
+  startRun(): Promise<unknown>;
+  /** Read a run; wait up to `waitSeconds` for it to finish. */
+  getRun(runId: string, waitSeconds: number): Promise<unknown>;
+  listItems(input: Record<string, unknown>): Promise<unknown>;
+  getItem(itemId: string): Promise<unknown>;
+  /** Add a line to the thread the person sees. */
+  message(role: "agent" | "tool" | "error", text: string): Promise<void>;
+}
+
+export interface SetupTurnParams {
+  threadId: string;
+  /** False on the first turn: the session is created, not resumed. */
+  resume: boolean;
+  message: string;
+  host: SetupHost;
+  query: QueryFn;
+  claudePath: string;
+  cwd: string;
+  model: string;
+  /** The scout's name when it exists; the first turn mentions it. */
+  scoutName: string | null;
+  signal: AbortSignal;
+}
+
+export interface SetupTurnOutcome {
+  ok: boolean;
+  costUsd: number | null;
+  error: string | null;
+}

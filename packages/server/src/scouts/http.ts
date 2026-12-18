@@ -1,12 +1,22 @@
-import { ScoutInputSchema, ScoutPatchSchema, type ScoutDetail } from "@vector/shared";
+import {
+  ScoutInputSchema,
+  ScoutPatchSchema,
+  ScoutThreadCreateSchema,
+  ScoutThreadMessageInputSchema,
+  type ScoutDetail,
+} from "@vector/shared";
 import { z } from "zod";
 import { VectorError } from "../store.ts";
 import type { ScoutManager } from "./manager.ts";
+import type { SetupManager } from "./setup.ts";
 import type { ScoutStore } from "./store.ts";
+import type { ScoutThreadStore } from "./threads.ts";
 
 export interface ScoutServices {
   store: ScoutStore;
   manager: ScoutManager;
+  threads: ScoutThreadStore;
+  setup: SetupManager;
 }
 
 const MAX_TRIGGER_BODY = 16_000;
@@ -128,5 +138,44 @@ export async function handleScoutApi(
     }
   }
 
+  return Response.json({ error: "Not found" }, { status: 404 });
+}
+
+/**
+ * Handles /api/scout-threads routes, the setup threads with the authoring
+ * agent. They sit outside /api/scouts so no scout name can hide them.
+ */
+export async function handleThreadApi(services: ScoutServices, req: Request, url: URL): Promise<Response | null> {
+  const path = url.pathname;
+  if (path !== "/api/scout-threads" && !path.startsWith("/api/scout-threads/")) return null;
+  const { store, threads, setup } = services;
+
+  if (path === "/api/scout-threads") {
+    // ?scout=<id or name>: that scout's latest thread, or null.
+    if (req.method === "GET") {
+      const ref = url.searchParams.get("scout");
+      if (!ref) return Response.json({ error: "Pass ?scout=" }, { status: 400 });
+      const scout = await store.getScout(ref);
+      return Response.json({ thread: await threads.latestForScout(scout.id) });
+    }
+    if (req.method === "POST") {
+      const body = ScoutThreadCreateSchema.parse(await req.json().catch(() => ({})));
+      const scoutId = body.scoutId ? (await store.getScout(body.scoutId)).id : null;
+      return Response.json({ thread: await threads.createThread(scoutId) }, { status: 201 });
+    }
+  }
+
+  const m = path.match(/^\/api\/scout-threads\/([^/]+)(?:\/(messages|cancel))?$/);
+  if (!m) return Response.json({ error: "Not found" }, { status: 404 });
+  const id = decodeURIComponent(m[1]!);
+  if (!m[2] && req.method === "GET") return Response.json({ thread: await threads.getThread(id) });
+  if (m[2] === "messages" && req.method === "POST") {
+    const { message } = ScoutThreadMessageInputSchema.parse(await req.json());
+    return Response.json({ thread: await setup.send(id, message) }, { status: 202 });
+  }
+  if (m[2] === "cancel" && req.method === "POST") {
+    if (!setup.cancel(id)) throw new VectorError("The agent is not working on this thread", "NOT_ACTIVE", 409);
+    return Response.json({ ok: true });
+  }
   return Response.json({ error: "Not found" }, { status: 404 });
 }

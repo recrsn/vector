@@ -5,9 +5,11 @@ import { parseArgs } from "node:util";
 import { createDatabase } from "./db/client.ts";
 import { createVectorApp } from "./http.ts";
 import { seedDemoData } from "./seed.ts";
-import { runScout, sdkQuery } from "@vector/scouts";
+import { runScout, runSetupTurn, sdkQuery } from "@vector/scouts";
 import { ScoutManager } from "./scouts/manager.ts";
+import { SetupManager } from "./scouts/setup.ts";
 import { ScoutStore } from "./scouts/store.ts";
+import { ScoutThreadStore } from "./scouts/threads.ts";
 import { installService, serviceStatus, uninstallService } from "./service.ts";
 import { VectorStore } from "./store.ts";
 
@@ -69,15 +71,26 @@ async function serve() {
   const scoutStore = new ScoutStore(dbCtx.db);
   if (values.demo) await seedDemoData(store, scoutStore);
 
+  const threadStore = new ScoutThreadStore(dbCtx.db);
+  // Scouts and the authoring agent run the claude executable found on Vector's PATH.
+  const resolveClaude = () => Bun.which("claude");
+  const workDir = join(dbPath === ":memory:" ? tmpdir() : dirname(resolve(dbPath)), "scouts");
   const scoutManager = new ScoutManager(store, scoutStore, (params) => runScout({ ...params, query: sdkQuery }), {
-    // Scouts run the claude executable found on Vector's PATH.
-    resolveClaude: () => Bun.which("claude"),
-    workDir: join(dbPath === ":memory:" ? tmpdir() : dirname(resolve(dbPath)), "scouts"),
+    resolveClaude,
+    workDir,
   });
+  const setupManager = new SetupManager(
+    store,
+    scoutStore,
+    threadStore,
+    scoutManager,
+    (params) => runSetupTurn({ ...params, query: sdkQuery }),
+    { resolveClaude, workDir },
+  );
 
   const app = createVectorApp({
     store,
-    scouts: { store: scoutStore, manager: scoutManager },
+    scouts: { store: scoutStore, manager: scoutManager, threads: threadStore, setup: setupManager },
     baseUrl,
     staticDir,
     mcpUiDir: resolveMcpUiDir(staticDir),
@@ -91,6 +104,7 @@ async function serve() {
     fetch: (req) => app.fetch(req),
   });
   await scoutManager.start();
+  await setupManager.start();
   const claude = Bun.which("claude");
 
   console.log(`Vector running at ${baseUrl}`);
@@ -100,6 +114,7 @@ async function serve() {
   console.log(`  Scouts:   ${claude ? `claude at ${claude}` : "claude not found on PATH; scout runs will fail"}`);
 
   const shutdown = async () => {
+    await setupManager.close();
     await scoutManager.close();
     app.close();
     server.stop(true);

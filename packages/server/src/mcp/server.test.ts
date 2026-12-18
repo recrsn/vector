@@ -3,6 +3,8 @@ import { MCP_UI_MIME_TYPE, MCP_UI_RESOURCES } from "@vector/shared";
 import { createDatabase, type DbContext } from "../db/client.ts";
 import { createVectorApp } from "../http.ts";
 import { ScoutManager } from "../scouts/manager.ts";
+import { SetupManager } from "../scouts/setup.ts";
+import { ScoutThreadStore } from "../scouts/threads.ts";
 import { ScoutStore } from "../scouts/store.ts";
 import { VectorStore } from "../store.ts";
 
@@ -26,7 +28,12 @@ describe("Vector Streamable HTTP MCP + Events + UI integration", () => {
     baseUrl = `http://127.0.0.1:${server.port}`;
     const scoutStore = new ScoutStore(ctx.db);
     const manager = new ScoutManager(store, scoutStore, async () => ({ status: "succeeded", numTurns: 0, costUsd: 0, resultText: null, error: null }), { resolveClaude: () => null, workDir: "/tmp" });
-    app = createVectorApp({ store, scouts: { store: scoutStore, manager }, baseUrl });
+    const threads = new ScoutThreadStore(ctx.db);
+    const setup = new SetupManager(store, scoutStore, threads, manager, async () => ({ ok: true, costUsd: 0, error: null }), {
+      resolveClaude: () => null,
+      workDir: "/tmp",
+    });
+    app = createVectorApp({ store, scouts: { store: scoutStore, manager, threads, setup }, baseUrl });
   });
 
   afterEach(async () => {

@@ -8,7 +8,7 @@ import { NativeSelect, NativeSelectOption } from "@vector/ui/components/ui/nativ
 import { Switch } from "@vector/ui/components/ui/switch";
 import { Textarea } from "@vector/ui/components/ui/textarea";
 import { ChevronRight, Plus, Trash2 } from "lucide-react";
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useEffect, useId, useState } from "react";
 import { triggerLabel } from "./Scouts.tsx";
 
 const KINDS: ItemKind[] = ["alert", "decision", "update"];
@@ -152,7 +152,24 @@ export function ScoutForm({
   onCancel: () => void;
   onSave: (body: Record<string, unknown>) => Promise<void>;
 }) {
-  const [draft, setDraft] = useState<Draft>(() => draftFrom(scout));
+  // `base` is the saved scout as the form last loaded it; edits diverge from it.
+  const [base, setBase] = useState<Draft>(() => draftFrom(scout));
+  const [draft, setDraft] = useState<Draft>(base);
+  const [loadedAt, setLoadedAt] = useState(scout?.updatedAt);
+  const dirty = JSON.stringify(draft) !== JSON.stringify(base);
+  const load = () => {
+    const next = draftFrom(scout);
+    setBase(next);
+    setDraft(next);
+    setLoadedAt(scout?.updatedAt);
+  };
+  // Someone else saved the scout, such as the setup agent. Take their
+  // version unless the person has unsaved edits.
+  const changedElsewhere = scout !== null && scout.updatedAt !== loadedAt;
+  useEffect(() => {
+    if (changedElsewhere && !dirty) load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [changedElsewhere, dirty]);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((d) => ({ ...d, [key]: value }));
@@ -175,6 +192,16 @@ export function ScoutForm({
 
   return (
         <form onSubmit={submit} className="grid max-w-2xl gap-5">
+          {changedElsewhere && dirty && (
+            <Alert>
+              <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+                The scout changed while you edited it.
+                <Button type="button" size="xs" variant="outline" onClick={load}>
+                  Load the saved version
+                </Button>
+              </AlertDescription>
+            </Alert>
+          )}
 
           <Field label="Name">
             {(id) => (

@@ -166,7 +166,27 @@ export interface ScoutNotebookRevisionsTable {
   created_at: string;
 }
 
+export interface ScoutThreadsTable {
+  id: string;
+  scout_id: string | null;
+  status: string;
+  session_started: number;
+  cost_usd: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ScoutThreadMessagesTable {
+  thread_id: string;
+  seq: number;
+  role: string;
+  text: string;
+  created_at: string;
+}
+
 export interface Database {
+  scout_threads: ScoutThreadsTable;
+  scout_thread_messages: ScoutThreadMessagesTable;
   scouts: ScoutsTable;
   scout_runs: ScoutRunsTable;
   scout_notebook_revisions: ScoutNotebookRevisionsTable;
@@ -193,3 +213,4 @@ export type McpSubscriptionRow = Selectable<McpSubscriptionsTable>;
 export type ScoutRow = Selectable<ScoutsTable>;
 export type ScoutRunRow = Selectable<ScoutRunsTable>;
 export type ScoutNotebookRevisionRow = Selectable<ScoutNotebookRevisionsTable>;
+export type ScoutThreadRow = Selectable<ScoutThreadsTable>;

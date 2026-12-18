@@ -81,15 +81,17 @@ A scout is a monitoring agent that Vector runs on the Claude Agent SDK. Each sco
 
 During a run the scout uses its own tools on an in-process MCP server: `read_notebook`, `write_notebook`, `edit_notebook`, `get_state`, `update_state`, `record_alert`, `record_update`, `record_decision`, `wait_for_decision`, `list_items`, `get_item`, `notify` and `send_webhook`. Items it records have the source `scout:<name>`, and their dedupe keys are scoped to the scout. `notify` records an update that the web app shows as a desktop notification. `send_webhook` posts JSON to a named target and signs it with `x-vector-signature-256` when the target has a secret.
 
+**Setup threads.** The New scout and Edit pages have a chat with an authoring agent beside the form. Tell it what to watch. It asks questions, looks around the machine for context (it has every tool, like a scout), writes the instructions and thresholds, picks triggers, seeds the notebook and state, and can start a test run. It saves the scout off; you turn it on. Each message runs one turn of up to $3, and the thread resumes the same Claude session, so it remembers the conversation. The API is `/api/scout-threads` (`POST` to create, `POST /:id/messages`, `POST /:id/cancel`, `GET /:id`, `GET ?scout=<name>`). Sessions are saved under `~/.claude/projects/`, and each thread works in `<db dir>/scouts/_setup/<thread id>/`.
+
 **Runs.** One run per scout at a time; triggers that fire during a run fold into one follow-up run. At most two scouts run at once. Each run keeps its trigger, outcome, cost, turns, final summary and an activity log. Runs still going when Vector stops are marked `interrupted` on the next start.
 
 **Limits.** A scout runs Claude Code with every tool and no permission prompts (`bypassPermissions`), in its own folder under `<db dir>/scouts/<name>/` unless you set `cwd`. It loads your user settings, so your user MCP servers, skills and `CLAUDE.md` apply. Per scout you set the model (default `claude-opus-5-5`), effort, max turns, a dollar budget per run and a timeout.
 
-**Security.** The scout API (`/api/scouts`, `save_scout`, `run_scout`) has no authentication. A scout runs shell commands as your user, so anyone who can reach Vector's port can run commands on the host. Keep Vector on `127.0.0.1`, or on a network you trust such as your tailnet. `GET /api/scouts` and `get_scout` return webhook tokens and signing secrets.
+**Security.** The scout API (`/api/scouts`, `/api/scout-threads`, `save_scout`, `run_scout`) has no authentication. A scout runs shell commands as your user, so anyone who can reach Vector's port can run commands on the host. Keep Vector on `127.0.0.1`, or on a network you trust such as your tailnet. `GET /api/scouts` and `get_scout` return webhook tokens and signing secrets.
 
 **Loops.** Two scouts with event triggers can wake each other. The cooldown limits how often, but it does not stop the loop. Filter event triggers by source to prevent it.
 
-**Requirements.** Vector runs the `claude` executable it finds on its `PATH`. Install Claude Code and sign in (`claude` then `/login`, or set `ANTHROPIC_API_KEY`). `vector service install` saves your shell's `PATH` into the launchd or systemd unit, so run it from a shell where `claude` works. New scouts start off.
+**Requirements.** Vector runs the `claude` executable it finds on its `PATH`. Install Claude Code and sign in (`claude` then `/login`, or set `ANTHROPIC_API_KEY`). `vector service install` saves your shell's `PATH` into the launchd or systemd unit, so run it from a shell where `claude` works. Scouts made by the setup agent or the API start off; the New scout form starts them on.
 
 ## Development & Tests
 

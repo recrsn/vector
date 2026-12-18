@@ -408,6 +408,33 @@ const migration004Scouts: Migration = {
   },
 };
 
+const migration005ScoutThreads: Migration = {
+  async up(db: Kysely<unknown>) {
+    const run = (q: string) => sql.raw(q).execute(db);
+    await run(`CREATE TABLE scout_threads (
+      id TEXT PRIMARY KEY,
+      scout_id TEXT REFERENCES scouts (id) ON DELETE CASCADE,
+      status TEXT NOT NULL DEFAULT 'idle',
+      session_started INTEGER NOT NULL DEFAULT 0,
+      cost_usd REAL NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL)`);
+    await run(`CREATE INDEX idx_scout_threads_scout ON scout_threads (scout_id, updated_at)`);
+    await run(`CREATE TABLE scout_thread_messages (
+      thread_id TEXT NOT NULL REFERENCES scout_threads (id) ON DELETE CASCADE,
+      seq INTEGER NOT NULL,
+      role TEXT NOT NULL,
+      text TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (thread_id, seq))`);
+  },
+
+  async down(db: Kysely<unknown>) {
+    await db.schema.dropTable("scout_thread_messages").ifExists().execute();
+    await db.schema.dropTable("scout_threads").ifExists().execute();
+  },
+};
+
 export const vectorMigrationProvider: MigrationProvider = {
   async getMigrations() {
     return {
@@ -415,6 +442,7 @@ export const vectorMigrationProvider: MigrationProvider = {
       "002_flexible_answers": migration002FlexibleAnswers,
       "003_split_tables": migration003SplitTables,
       "004_scouts": migration004Scouts,
+      "005_scout_threads": migration005ScoutThreads,
     };
   },
 };

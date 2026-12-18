@@ -5,7 +5,10 @@ import { createDatabase, type DbContext } from "../db/client.ts";
 import { createVectorApp } from "../http.ts";
 import { VectorStore } from "../store.ts";
 import { ScoutManager } from "./manager.ts";
+import type { ScoutServices } from "./http.ts";
+import { SetupManager } from "./setup.ts";
 import { ScoutStore } from "./store.ts";
+import { ScoutThreadStore } from "./threads.ts";
 
 type Params = Omit<RunScoutParams, "query">;
 
@@ -22,6 +25,7 @@ describe("scouts", () => {
   let manager: ScoutManager;
   let calls: Params[];
   let behavior: (p: Params) => Promise<ScoutRunOutcome>;
+  let services: ScoutServices;
 
   beforeEach(async () => {
     ctx = await createDatabase(":memory:");
@@ -39,6 +43,12 @@ describe("scouts", () => {
       { resolveClaude: () => "/usr/local/bin/claude", workDir: "/tmp/vector-scout-tests", tickMs: 60_000 },
     );
     await manager.start();
+    const threads = new ScoutThreadStore(ctx.db);
+    const setup = new SetupManager(store, scouts, threads, manager, async () => ({ ok: true, costUsd: 0, error: null }), {
+      resolveClaude: () => null,
+      workDir: "/tmp/vector-scout-tests",
+    });
+    services = { store: scouts, manager, threads, setup };
   });
 
   afterEach(async () => {
@@ -153,7 +163,7 @@ describe("scouts", () => {
   });
 
   test("the webhook trigger needs the token and a webhook trigger", async () => {
-    const app = createVectorApp({ store, scouts: { store: scouts, manager }, baseUrl: "http://x" });
+    const app = createVectorApp({ store, scouts: services, baseUrl: "http://x" });
     const scout = await scouts.createScout(input({ enabled: true, triggers: [{ kind: "webhook" }] }));
     const post = (token: string) =>
       app.fetch(
@@ -202,7 +212,7 @@ describe("scouts", () => {
   });
 
   test("PATCH changes only the fields it sends, and null clears optional ones", async () => {
-    const app = createVectorApp({ store, scouts: { store: scouts, manager }, baseUrl: "http://x" });
+    const app = createVectorApp({ store, scouts: services, baseUrl: "http://x" });
     await scouts.createScout(
       input({ triggers: [{ kind: "interval", everyMinutes: 15 }], model: "claude-sonnet-5-5", maxTurns: 7, effort: "high", maxBudgetUsd: 2, cwd: "/tmp/w" }),
     );

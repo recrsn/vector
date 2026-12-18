@@ -11,7 +11,7 @@ import {
 } from "@vector/shared";
 import { z } from "zod";
 import { VectorMcpServer } from "./mcp/server.ts";
-import { handleScoutApi, type ScoutServices } from "./scouts/http.ts";
+import { handleScoutApi, handleThreadApi, type ScoutServices } from "./scouts/http.ts";
 import { VectorError, type VectorStore } from "./store.ts";
 
 export interface VectorServerOptions {
@@ -58,6 +58,7 @@ export function createVectorApp(options: VectorServerOptions) {
   };
   const unsubscribeUi = store.onChange((change) => broadcast(change.type, change));
   const unsubscribeScouts = options.scouts.manager.onChange((change) => broadcast(change.type, change));
+  const unsubscribeThreads = options.scouts.setup.onChange((change) => broadcast(change.type, change));
 
   async function handleApi(req: Request, url: URL): Promise<Response> {
     const path = url.pathname;
@@ -145,7 +146,7 @@ export function createVectorApp(options: VectorServerOptions) {
       throw new VectorError(`Invalid kind: ${String(kind)}`, "INVALID_KIND", 400);
     }
 
-    const scoutResponse = await handleScoutApi(options.scouts, req, url);
+    const scoutResponse = (await handleThreadApi(options.scouts, req, url)) ?? (await handleScoutApi(options.scouts, req, url));
     if (scoutResponse) return scoutResponse;
 
     const waitMatch = path.match(/^\/api\/items\/([^/]+)\/wait$/);
@@ -235,6 +236,7 @@ export function createVectorApp(options: VectorServerOptions) {
       clearInterval(heartbeat);
       unsubscribeUi();
       unsubscribeScouts();
+      unsubscribeThreads();
       mcp.close();
       for (const ctrl of uiClients) {
         try {

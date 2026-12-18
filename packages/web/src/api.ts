@@ -7,6 +7,7 @@ import type {
   ScoutNotebookRevision,
   ScoutRun,
   ScoutRunDetail,
+  ScoutThread,
   VectorItem,
 } from "@vector/shared";
 import type { ActionIntent } from "@vector/ui/lib/actions.ts";
@@ -158,4 +159,27 @@ export async function saveScoutState(id: string, state: Record<string, unknown>)
 
 export async function fetchNotebookRevision(id: string, revision: number): Promise<ScoutNotebookRevision> {
   return (await send<{ revision: ScoutNotebookRevision }>("GET", `${scoutPath(id)}/notebook/revisions/${revision}`, undefined, "Could not load this revision.")).revision;
+}
+
+export async function createScoutThread(scoutId?: string): Promise<ScoutThread> {
+  return (await send<{ thread: ScoutThread }>("POST", "/api/scout-threads", scoutId ? { scoutId } : {}, "Could not start a setup thread.")).thread;
+}
+
+export async function fetchScoutThread(id: string): Promise<ScoutThread> {
+  return (await send<{ thread: ScoutThread }>("GET", `/api/scout-threads/${encodeURIComponent(id)}`, undefined, "Could not load the setup thread.")).thread;
+}
+
+/** The scout's latest setup thread, or null. */
+export async function fetchLatestScoutThread(scout: string): Promise<ScoutThread | null> {
+  return (
+    await send<{ thread: ScoutThread | null }>("GET", `/api/scout-threads?scout=${encodeURIComponent(scout)}`, undefined, "Could not load the setup thread.")
+  ).thread;
+}
+
+export async function sendScoutThreadMessage(id: string, message: string): Promise<ScoutThread> {
+  return (await send<{ thread: ScoutThread }>("POST", `/api/scout-threads/${encodeURIComponent(id)}/messages`, { message }, "The message was not sent.")).thread;
+}
+
+export async function stopScoutThread(id: string): Promise<void> {
+  await send("POST", `/api/scout-threads/${encodeURIComponent(id)}/cancel`, {}, "Could not stop the agent.");
 }

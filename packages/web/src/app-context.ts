@@ -13,6 +13,8 @@ export interface AppContext {
   reloads: number;
   /** Bumps when any scout or scout run changes. */
   scoutReloads: number;
+  /** Bumps when any setup thread changes. */
+  threadReloads: number;
   reload: () => Promise<VectorItem[] | null>;
   /** Sends an action, reloads, and confirms it with a toast. */
   act: (item: VectorItem, action: ItemAction, note?: string) => Promise<VectorItem[] | null>;

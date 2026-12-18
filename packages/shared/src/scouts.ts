@@ -215,3 +215,33 @@ export type ScoutNotifyInput = z.infer<typeof ScoutNotifyInputSchema>;
 export function scoutSource(name: string): string {
   return `scout:${name}`;
 }
+
+/** Who wrote a line in a setup thread. */
+export const ScoutThreadRoleSchema = z.enum(["person", "agent", "tool", "error"]);
+export type ScoutThreadRole = z.infer<typeof ScoutThreadRoleSchema>;
+
+export interface ScoutThreadMessage {
+  seq: number;
+  role: ScoutThreadRole;
+  text: string;
+  createdAt: string;
+}
+
+/**
+ * A conversation with the authoring agent that sets up and refines one
+ * scout. A thread can start before its scout exists; the agent creates it.
+ */
+export interface ScoutThread {
+  id: string;
+  scoutId: string | null;
+  /** The scout's name, when the scout exists. */
+  scoutName: string | null;
+  status: "idle" | "running";
+  costUsd: number;
+  createdAt: string;
+  updatedAt: string;
+  messages: ScoutThreadMessage[];
+}
+
+export const ScoutThreadCreateSchema = z.object({ scoutId: z.string().min(1).optional() });
+export const ScoutThreadMessageInputSchema = z.object({ message: z.string().trim().min(1).max(20_000) });
