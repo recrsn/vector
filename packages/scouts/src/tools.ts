@@ -76,7 +76,7 @@ export function createScoutTools(host: ScoutHost) {
         "write_notebook",
         "Replace your whole notebook. Keep it a current picture, not a log: rewrite stale sections. Each write keeps a revision.",
         {
-          bodyMd: z.string().max(200000).describe("The complete new notebook in Markdown."),
+          bodyMd: z.string().describe("The complete new notebook in Markdown."),
           note: z.string().max(400).optional().describe("One line on what changed."),
         },
         guard(async ({ bodyMd, note }) => host.writeNotebook(bodyMd, note)),

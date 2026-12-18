@@ -3,10 +3,6 @@ import type { SetupTurnOutcome, SetupTurnParams } from "./host.ts";
 import { SETUP_SYSTEM_PROMPT, setupTurnPrompt } from "./setup-prompt.ts";
 import { SETUP_MCP_SERVER, createSetupTools } from "./setup-tools.ts";
 
-/** The most one setup turn may spend. */
-export const SETUP_TURN_BUDGET_USD = 3;
-const SETUP_MAX_TURNS = 60;
-
 function clip(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max)}…` : text;
 }
@@ -43,8 +39,6 @@ export async function runSetupTurn(params: SetupTurnParams): Promise<SetupTurnOu
     abortController,
     cwd: params.cwd,
     model: params.model,
-    maxTurns: SETUP_MAX_TURNS,
-    maxBudgetUsd: SETUP_TURN_BUDGET_USD,
     pathToClaudeCodeExecutable: params.claudePath,
     systemPrompt: { type: "preset", preset: "claude_code", append: SETUP_SYSTEM_PROMPT },
     // Like scouts, the authoring agent has every tool: it must explore.

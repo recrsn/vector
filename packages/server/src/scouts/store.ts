@@ -37,9 +37,6 @@ const EMPTY_OUTPUTS: ScoutRunOutputs = { itemIds: [], webhooksSent: 0, notebookR
 /** Runs that are not finished. */
 export const ACTIVE_RUN_STATUSES: ScoutRunStatus[] = ["queued", "running"];
 
-/** The longest activity log a run keeps. Older lines drop first. */
-export const MAX_LOG_ENTRIES = 400;
-
 function mapRun(row: ScoutRunRow): ScoutRun {
   return {
     id: row.id,
@@ -153,9 +150,9 @@ export class ScoutStore {
         instructions: input.instructions,
         model: input.model,
         effort: input.effort ?? null,
-        max_turns: input.maxTurns,
+        max_turns: input.maxTurns ?? null,
         max_budget_usd: input.maxBudgetUsd ?? null,
-        timeout_minutes: input.timeoutMinutes,
+        timeout_minutes: input.timeoutMinutes ?? null,
         cwd: input.cwd ?? null,
         mcp_servers_json: JSON.stringify(input.mcpServers),
         triggers_json: JSON.stringify(input.triggers),
@@ -181,9 +178,9 @@ export class ScoutStore {
     if (patch.instructions !== undefined) values.instructions = patch.instructions;
     if (patch.model !== undefined) values.model = patch.model;
     if ("effort" in patch) values.effort = patch.effort ?? null;
-    if (patch.maxTurns !== undefined) values.max_turns = patch.maxTurns;
+    if ("maxTurns" in patch) values.max_turns = patch.maxTurns ?? null;
     if ("maxBudgetUsd" in patch) values.max_budget_usd = patch.maxBudgetUsd ?? null;
-    if (patch.timeoutMinutes !== undefined) values.timeout_minutes = patch.timeoutMinutes;
+    if ("timeoutMinutes" in patch) values.timeout_minutes = patch.timeoutMinutes ?? null;
     if ("cwd" in patch) values.cwd = patch.cwd ?? null;
     if (patch.mcpServers !== undefined) values.mcp_servers_json = JSON.stringify(patch.mcpServers);
     if (patch.triggers !== undefined) values.triggers_json = JSON.stringify(patch.triggers);
@@ -339,7 +336,7 @@ export class ScoutStore {
     if (patch.resultText !== undefined) values.result_text = patch.resultText;
     if (patch.error !== undefined) values.error = patch.error;
     if (patch.outputs !== undefined) values.outputs_json = JSON.stringify(patch.outputs);
-    if (patch.log !== undefined) values.log_json = JSON.stringify(patch.log.slice(-MAX_LOG_ENTRIES));
+    if (patch.log !== undefined) values.log_json = JSON.stringify(patch.log);
     if (Object.keys(values).length === 0) return;
     await this.db.updateTable("scout_runs").set(values).where("id", "=", runId).execute();
   }

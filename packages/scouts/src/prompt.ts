@@ -32,22 +32,18 @@ End with a short final message: what you checked, what you found, what you repor
 ${scout.instructions}`;
 }
 
-function clip(text: string, max: number): string {
-  return text.length > max ? `${text.slice(0, max)}\n…(cut)` : text;
-}
-
 /** The user message that starts a run. */
 export function scoutRunPrompt(scout: Scout, run: ScoutRun, previousRun: ScoutRun | null, now = new Date()): string {
   const previous = previousRun
-    ? `Status ${previousRun.status}, finished ${previousRun.finishedAt ?? "unknown"}.\n${clip(previousRun.resultText ?? previousRun.error ?? "(no summary)", 2000)}`
+    ? `Status ${previousRun.status}, finished ${previousRun.finishedAt ?? "unknown"}.\n${previousRun.resultText ?? previousRun.error ?? "(no summary)"}`
     : "This is your first run.";
-  const notebook = scout.notebookMd.trim() ? clip(scout.notebookMd, 60000) : "(empty: start one)";
+  const notebook = scout.notebookMd.trim() ? scout.notebookMd : "(empty: start one)";
   return `Run ${run.id} started at ${now.toISOString()}.
 
 ## Trigger
 ${run.trigger.kind}
 \`\`\`json
-${clip(JSON.stringify(run.trigger.detail, null, 2), 8000)}
+${JSON.stringify(run.trigger.detail, null, 2)}
 \`\`\`
 
 ## Your last run
@@ -58,7 +54,7 @@ ${notebook}
 
 ## Your state
 \`\`\`json
-${clip(JSON.stringify(scout.state, null, 2), 20000)}
+${JSON.stringify(scout.state, null, 2)}
 \`\`\`
 
 Do your job now.`;

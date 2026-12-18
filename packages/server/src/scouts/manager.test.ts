@@ -223,9 +223,9 @@ describe("scouts", () => {
     expect(after).toMatchObject({ enabled: true, model: "claude-sonnet-5-5", maxTurns: 7, effort: "high", maxBudgetUsd: 2, cwd: "/tmp/w" });
     expect(after.triggers).toEqual([{ kind: "interval", everyMinutes: 15 }]);
     expect(after.nextRunAt).not.toBeNull();
-    expect((await patch({ effort: null, maxBudgetUsd: null, cwd: null })).status).toBe(200);
+    expect((await patch({ effort: null, maxTurns: null, maxBudgetUsd: null, timeoutMinutes: null, cwd: null })).status).toBe(200);
     after = await scouts.getScout("watch");
-    expect(after).toMatchObject({ effort: null, maxBudgetUsd: null, cwd: null, maxTurns: 7 });
+    expect(after).toMatchObject({ effort: null, maxTurns: null, maxBudgetUsd: null, timeoutMinutes: null, cwd: null });
     app.close();
   });
 });

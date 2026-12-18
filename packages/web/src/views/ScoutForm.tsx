@@ -67,14 +67,14 @@ function draftFrom(scout: Scout | null): Draft {
     instructions: scout?.instructions ?? "",
     when,
     ...interval,
-    event: only?.kind === "event" ? only : { kind: "event", changes: ["created"], itemKinds: ["alert"], cooldownSeconds: 60 },
+    event: only?.kind === "event" ? only : { kind: "event", changes: ["created"], itemKinds: ["alert"], cooldownSeconds: 0 },
     enabled: scout?.enabled ?? true,
     description: scout?.description ?? "",
     model: scout?.model ?? "claude-opus-5-5",
     effort: scout?.effort ?? "",
-    maxTurns: String(scout?.maxTurns ?? 40),
-    maxBudgetUsd: scout?.maxBudgetUsd ? String(scout.maxBudgetUsd) : "",
-    timeoutMinutes: String(scout?.timeoutMinutes ?? 30),
+    maxTurns: scout?.maxTurns != null ? String(scout.maxTurns) : "",
+    maxBudgetUsd: scout?.maxBudgetUsd != null ? String(scout.maxBudgetUsd) : "",
+    timeoutMinutes: scout?.timeoutMinutes != null ? String(scout.timeoutMinutes) : "",
     cwd: scout?.cwd ?? "",
     mcpServers: scout && Object.keys(scout.mcpServers).length ? JSON.stringify(scout.mcpServers, null, 2) : "",
     webhooks: scout?.webhooks ?? [],
@@ -118,9 +118,9 @@ function toBody(d: Draft, editing: boolean): Record<string, unknown> {
     instructions: d.instructions,
     model: d.model.trim(),
     effort: d.effort || empty,
-    maxTurns: num(d.maxTurns),
+    maxTurns: num(d.maxTurns) ?? empty,
     maxBudgetUsd: num(d.maxBudgetUsd) ?? empty,
-    timeoutMinutes: num(d.timeoutMinutes),
+    timeoutMinutes: num(d.timeoutMinutes) ?? empty,
     cwd: d.cwd.trim() || empty,
     mcpServers,
     triggers: triggersFrom(d),
@@ -320,12 +320,12 @@ export function ScoutForm({
                     <Input id={id} type="number" min={0} step="0.01" value={draft.maxBudgetUsd} onChange={(e) => set("maxBudgetUsd", e.target.value)} />
                   )}
                 </Field>
-                <Field label="Timeout (minutes)">
+                <Field label="Timeout (minutes)" hint="Empty: no limit.">
                   {(id) => (
                     <Input id={id} type="number" min={1} value={draft.timeoutMinutes} onChange={(e) => set("timeoutMinutes", e.target.value)} />
                   )}
                 </Field>
-                <Field label="Max turns">
+                <Field label="Max turns" hint="Empty: no limit.">
                   {(id) => <Input id={id} type="number" min={1} value={draft.maxTurns} onChange={(e) => set("maxTurns", e.target.value)} />}
                 </Field>
                 <Field label="Working directory" hint="Empty: the scout's own folder.">

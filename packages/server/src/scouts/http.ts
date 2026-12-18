@@ -19,8 +19,6 @@ export interface ScoutServices {
   setup: SetupManager;
 }
 
-const MAX_TRIGGER_BODY = 16_000;
-
 export async function scoutDetail(services: ScoutServices, idOrName: string): Promise<ScoutDetail> {
   const scout = await services.store.getScout(idOrName);
   const [runs, revisions] = await Promise.all([
@@ -32,7 +30,7 @@ export async function scoutDetail(services: ScoutServices, idOrName: string): Pr
 
 /** Read the inbound webhook body as JSON, or as text when it is not JSON. */
 async function readTriggerBody(req: Request): Promise<unknown> {
-  const text = (await req.text()).slice(0, MAX_TRIGGER_BODY);
+  const text = await req.text();
   if (!text) return null;
   try {
     return JSON.parse(text);
@@ -83,7 +81,7 @@ export async function handleScoutApi(
   }
 
   if (rest === "notebook" && req.method === "PUT") {
-    const body = z.object({ bodyMd: z.string().max(200_000), note: z.string().max(400).optional() }).parse(await req.json());
+    const body = z.object({ bodyMd: z.string(), note: z.string().max(400).optional() }).parse(await req.json());
     const scout = await store.getScout(id);
     const revision = await store.writeNotebook(scout.id, body.bodyMd, { note: body.note ?? "Edited by a person" });
     await manager.afterConfigChange(scout.id);

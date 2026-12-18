@@ -56,8 +56,8 @@ export async function runScout(params: RunScoutParams): Promise<ScoutRunOutcome>
     cwd: params.cwd,
     model: scout.model,
     ...(scout.effort ? { effort: scout.effort } : {}),
-    maxTurns: scout.maxTurns,
-    ...(scout.maxBudgetUsd ? { maxBudgetUsd: scout.maxBudgetUsd } : {}),
+    ...(scout.maxTurns != null ? { maxTurns: scout.maxTurns } : {}),
+    ...(scout.maxBudgetUsd != null ? { maxBudgetUsd: scout.maxBudgetUsd } : {}),
     pathToClaudeCodeExecutable: params.claudePath,
     systemPrompt: { type: "preset", preset: "claude_code", append: scoutSystemPrompt(scout) },
     // The person chose no tool limits: scouts run unattended with every tool.

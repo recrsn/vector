@@ -222,7 +222,7 @@ export class ScoutManager {
   }
 
   private pump(): void {
-    const max = this.options.maxConcurrent ?? 2;
+    const max = this.options.maxConcurrent ?? Number.POSITIVE_INFINITY;
     while (!this.closed && this.active.size < max && this.queue.length) {
       const next = this.queue.shift()!;
       const controller = new AbortController();
@@ -282,10 +282,13 @@ export class ScoutManager {
     await this.scouts.updateRun(runId, { status: "running", startedAt: nowIso() });
     this.emit({ type: "scout.changed", scoutId, runId });
 
-    const timeout = setTimeout(
-      () => controller.abort(`Timed out after ${scout.timeoutMinutes} minutes.`),
-      scout.timeoutMinutes * 60_000,
-    );
+    const timeout =
+      scout.timeoutMinutes != null
+        ? setTimeout(
+            () => controller.abort(`Timed out after ${scout.timeoutMinutes} minutes.`),
+            scout.timeoutMinutes * 60_000,
+          )
+        : null;
     let outcome: ScoutRunOutcome;
     const claudePath = this.options.resolveClaude();
     if (!claudePath) {
@@ -310,10 +313,10 @@ export class ScoutManager {
           signal: controller.signal,
         });
       } finally {
-        clearTimeout(timeout);
+        if (timeout) clearTimeout(timeout);
       }
     }
-    clearTimeout(timeout);
+    if (timeout) clearTimeout(timeout);
     // A timeout aborts the run; report it as a failure, not a cancel.
     const reason = controller.signal.reason;
     if (outcome.status === "cancelled" && typeof reason === "string" && reason.startsWith("Timed out")) {

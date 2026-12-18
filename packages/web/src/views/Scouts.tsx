@@ -312,13 +312,18 @@ function SettingsTab({ scout }: { scout: ScoutDetail }) {
       <dd className="min-w-0 break-words">{value}</dd>
     </div>
   );
+  const limits = [
+    scout.maxTurns != null ? `${scout.maxTurns} turns` : null,
+    scout.timeoutMinutes != null ? `${scout.timeoutMinutes} min` : null,
+    scout.maxBudgetUsd != null ? `$${scout.maxBudgetUsd}` : null,
+  ].filter(Boolean);
   return (
     <div className="grid gap-4">
       <dl>
         {row("Triggers", scout.triggers.length ? scout.triggers.map(triggerLabel).join(", ") : "Manual only")}
         {row("Next run", scout.nextRunAt ? `${dayLabel(scout.nextRunAt)}, ${clockTime(scout.nextRunAt)}` : "None scheduled")}
         {row("Model", <span className="font-mono">{scout.model}{scout.effort ? ` · ${scout.effort}` : ""}</span>)}
-        {row("Limits", `${scout.maxTurns} turns, ${scout.timeoutMinutes} min${scout.maxBudgetUsd ? `, $${scout.maxBudgetUsd}` : ""} per run`)}
+        {row("Limits", limits.length ? `${limits.join(", ")} per run` : "No limits")}
         {row("Working directory", <span className="font-mono">{scout.cwd ?? "Its own folder"}</span>)}
         {row("Webhook targets", scout.webhooks.length ? scout.webhooks.map((w) => w.name).join(", ") : "None")}
         {row("MCP servers", Object.keys(scout.mcpServers).join(", ") || "Your user servers only")}

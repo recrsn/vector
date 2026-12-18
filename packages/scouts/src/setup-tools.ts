@@ -42,15 +42,16 @@ export function createSetupTools(host: SetupHost) {
       ),
       tool(
         "save_scout",
-        `Create the scout, or change it. Send only the fields to change. The first call creates it and needs name, title and instructions. The scout stays off: only the person turns it on.
+        `Create the scout, or change it. Send only the fields to change. The first call creates it and needs name, title and instructions.
 Fields:
 - name: lowercase letters, digits and -, up to 63 characters. Set once; it cannot change.
 - title, description: what the person sees.
 - instructions: Markdown. The scout's whole job: what to check, how, the thresholds, and when to report what.
-- triggers: an array. {"kind":"interval","everyMinutes":60}; {"kind":"event","changes":["created"],"itemKinds":["alert"],"severities":["P0","P1"],"sources":["…"],"categories":["…"],"cooldownSeconds":60}; {"kind":"webhook"}. An empty array means it runs only when started.
+- triggers: an array. {"kind":"interval","everyMinutes":60}; {"kind":"event","changes":["created"],"itemKinds":["alert"],"severities":["P0","P1"],"sources":["…"],"categories":["…"],"cooldownSeconds":0}; {"kind":"webhook"}. An empty array means it runs only when started.
 - model (default claude-opus-5-5), effort (low|medium|high|xhigh|max), maxTurns, maxBudgetUsd, timeoutMinutes, cwd.
 - webhooks: [{"name":"ops","url":"https://…","secret":"…"}], the targets the scout may post to.
-- mcpServers: extra MCP servers in Claude Code format.`,
+- mcpServers: extra MCP servers in Claude Code format.
+- enabled: boolean.`,
         {
           name: z.string().optional(),
           title: z.string().optional(),
@@ -59,12 +60,13 @@ Fields:
           triggers: z.array(z.record(z.string(), z.unknown())).optional(),
           model: z.string().optional(),
           effort: z.string().nullable().optional(),
-          maxTurns: z.number().optional(),
+          maxTurns: z.number().nullable().optional(),
           maxBudgetUsd: z.number().nullable().optional(),
-          timeoutMinutes: z.number().optional(),
+          timeoutMinutes: z.number().nullable().optional(),
           cwd: z.string().nullable().optional(),
           webhooks: z.array(z.record(z.string(), z.unknown())).optional(),
           mcpServers: z.record(z.string(), z.unknown()).optional(),
+          enabled: z.boolean().optional(),
         },
         guard(async (args) => {
           const scout = await host.saveScout(args);
@@ -75,7 +77,7 @@ Fields:
       tool(
         "write_notebook",
         "Replace the scout's notebook: the background it starts from, such as what it watches, where things are, who owns what, and what normal looks like. The scout rewrites it as it learns.",
-        { bodyMd: z.string().max(200_000), note: z.string().max(400).optional() },
+        { bodyMd: z.string(), note: z.string().max(400).optional() },
         guard(async ({ bodyMd, note }) => {
           await needScout();
           return host.writeNotebook(bodyMd, note ?? "Set up by the authoring agent");
@@ -96,7 +98,7 @@ Fields:
       ),
       tool(
         "start_test_run",
-        "Start one run of the scout now, even while it is off. Runs cost money and can report alerts, so ask the person first. Then read the outcome with get_run.",
+        "Start one run of the scout now, even while it is off. Read the outcome with get_run.",
         {},
         guard(async () => {
           await needScout();

@@ -435,6 +435,38 @@ const migration005ScoutThreads: Migration = {
   },
 };
 
+const migration006OptionalScoutLimits: Migration = {
+  async up(db: Kysely<unknown>) {
+    const run = (q: string) => sql.raw(q).execute(db);
+    await run(`CREATE TABLE scouts_new (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL UNIQUE,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      instructions TEXT NOT NULL,
+      model TEXT NOT NULL,
+      effort TEXT,
+      max_turns INTEGER,
+      max_budget_usd REAL,
+      timeout_minutes INTEGER,
+      cwd TEXT,
+      mcp_servers_json TEXT NOT NULL DEFAULT '{}',
+      triggers_json TEXT NOT NULL DEFAULT '[]',
+      webhooks_json TEXT NOT NULL DEFAULT '[]',
+      enabled INTEGER NOT NULL DEFAULT 0,
+      state_json TEXT NOT NULL DEFAULT '{}',
+      notebook_md TEXT NOT NULL DEFAULT '',
+      notebook_revision INTEGER NOT NULL DEFAULT 0,
+      webhook_token TEXT NOT NULL,
+      next_run_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL)`);
+    await run(`INSERT INTO scouts_new SELECT * FROM scouts`);
+    await run(`DROP TABLE scouts`);
+    await run(`ALTER TABLE scouts_new RENAME TO scouts`);
+  },
+};
+
 export const vectorMigrationProvider: MigrationProvider = {
   async getMigrations() {
     return {
@@ -443,6 +475,7 @@ export const vectorMigrationProvider: MigrationProvider = {
       "003_split_tables": migration003SplitTables,
       "004_scouts": migration004Scouts,
       "005_scout_threads": migration005ScoutThreads,
+      "006_optional_scout_limits": migration006OptionalScoutLimits,
     };
   },
 };

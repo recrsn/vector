@@ -19,7 +19,6 @@ export async function createDatabase(dbPath: string): Promise<DbContext> {
 
   const sqlite = new BunDatabase(dbPath, { create: true });
   sqlite.exec("PRAGMA journal_mode = WAL;");
-  sqlite.exec("PRAGMA foreign_keys = ON;");
   sqlite.exec("PRAGMA busy_timeout = 5000;");
 
   const db = new Kysely<Database>({
@@ -36,6 +35,8 @@ export async function createDatabase(dbPath: string): Promise<DbContext> {
     await db.destroy();
     throw error;
   }
+
+  sqlite.exec("PRAGMA foreign_keys = ON;");
 
   return {
     db,

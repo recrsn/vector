@@ -123,9 +123,9 @@ export interface ScoutsTable {
   instructions: string;
   model: string;
   effort: string | null;
-  max_turns: number;
+  max_turns: number | null;
   max_budget_usd: number | null;
-  timeout_minutes: number;
+  timeout_minutes: number | null;
   cwd: string | null;
   mcp_servers_json: string;
   triggers_json: string;

@@ -155,15 +155,13 @@ export class SetupManager {
     return {
       getScout: () => this.scoutOf(threadId),
       saveScout: async (input) => {
-        const { enabled: _enabled, ...rest } = input;
         const existing = await this.scoutOf(threadId);
         let saved: Scout;
         if (!existing) {
-          // A new scout starts off; only the person turns it on.
-          saved = await scouts.createScout(ScoutInputSchema.parse({ ...rest, enabled: false }));
+          saved = await scouts.createScout(ScoutInputSchema.parse(input));
           await threads.linkScout(threadId, saved.id);
         } else {
-          const { name, ...patch } = rest;
+          const { name, ...patch } = input;
           if (name !== undefined && name !== existing.name) throw new Error(`The name is ${existing.name} and cannot change.`);
           saved = await scouts.updateScout(existing.id, ScoutPatchSchema.parse(patch));
         }

@@ -7,9 +7,6 @@ function nowIso(): string {
   return new Date().toISOString();
 }
 
-/** The longest message a thread keeps. */
-const MAX_MESSAGE = 20_000;
-
 /** Setup threads and their messages. */
 export class ScoutThreadStore {
   constructor(private readonly db: Kysely<Database>) {}
@@ -95,7 +92,6 @@ export class ScoutThreadStore {
   }
 
   async appendMessage(id: string, role: ScoutThreadRole, text: string): Promise<void> {
-    const clipped = text.length > MAX_MESSAGE ? `${text.slice(0, MAX_MESSAGE)}…` : text;
     const now = nowIso();
     await this.db.transaction().execute(async (tx) => {
       const last = await tx
@@ -104,7 +100,7 @@ export class ScoutThreadStore {
         .where("thread_id", "=", id)
         .executeTakeFirst();
       const seq = (last?.seq ?? 0) + 1;
-      await tx.insertInto("scout_thread_messages").values({ thread_id: id, seq, role, text: clipped, created_at: now }).execute();
+      await tx.insertInto("scout_thread_messages").values({ thread_id: id, seq, role, text, created_at: now }).execute();
       await tx.updateTable("scout_threads").set({ updated_at: now }).where("id", "=", id).execute();
     });
   }

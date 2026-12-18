@@ -16,7 +16,7 @@ export const ScoutTriggerSchema = z.discriminatedUnion("kind", [
   /** Run every N minutes while the scout is on. */
   z.object({
     kind: z.literal("interval"),
-    everyMinutes: z.number().int().min(1).max(10080),
+    everyMinutes: z.number().int().min(1),
   }),
   /** Run when a Vector item changes and matches every filter that is set. */
   z.object({
@@ -27,7 +27,7 @@ export const ScoutTriggerSchema = z.discriminatedUnion("kind", [
     categories: z.array(z.string().min(1).max(64)).optional(),
     severities: z.array(SeveritySchema).optional(),
     /** Ignore further matching changes for this long after a run starts. */
-    cooldownSeconds: z.number().int().min(0).max(86400).default(60),
+    cooldownSeconds: z.number().int().min(0).default(0),
   }),
   /** Run on POST /api/scouts/<id>/trigger with the scout's token. */
   z.object({ kind: z.literal("webhook") }),
@@ -72,31 +72,33 @@ const scoutConfigShape = {
   title: z.string().min(1).max(120),
   description: z.string().max(2000).default(""),
   /** What the scout watches and how it reports, in Markdown. */
-  instructions: z.string().min(1).max(40000),
+  instructions: z.string().min(1),
   model: z.string().min(1).max(120).default(DEFAULT_SCOUT_MODEL),
   effort: ScoutEffortSchema.optional(),
-  maxTurns: z.number().int().min(1).max(500).default(40),
-  maxBudgetUsd: z.number().positive().max(1000).optional(),
-  timeoutMinutes: z.number().int().min(1).max(720).default(30),
+  maxTurns: z.number().int().min(1).optional(),
+  maxBudgetUsd: z.number().positive().optional(),
+  timeoutMinutes: z.number().int().min(1).optional(),
   /** Working directory. Defaults to the scout's own folder in Vector's state directory. */
   cwd: z.string().min(1).max(1024).optional(),
   mcpServers: z.record(z.string().min(1).max(64), ScoutMcpServerSchema).default({}),
-  triggers: z.array(ScoutTriggerSchema).max(16).default([]),
-  webhooks: z.array(ScoutWebhookTargetSchema).max(16).default([]),
+  triggers: z.array(ScoutTriggerSchema).default([]),
+  webhooks: z.array(ScoutWebhookTargetSchema).default([]),
   enabled: z.boolean().default(false),
 };
 
 export const ScoutInputSchema = z.object(scoutConfigShape);
 export type ScoutInput = z.infer<typeof ScoutInputSchema>;
 
-/** A partial update. The name never changes. Null clears effort, budget and cwd. */
+/** A partial update. The name never changes. Null clears optional fields. */
 export const ScoutPatchSchema = z
   .object(scoutConfigShape)
   .omit({ name: true })
   .partial()
   .extend({
     effort: ScoutEffortSchema.nullable().optional(),
-    maxBudgetUsd: z.number().positive().max(1000).nullable().optional(),
+    maxTurns: z.number().int().min(1).nullable().optional(),
+    maxBudgetUsd: z.number().positive().nullable().optional(),
+    timeoutMinutes: z.number().int().min(1).nullable().optional(),
     cwd: z.string().min(1).max(1024).nullable().optional(),
   });
 export type ScoutPatch = z.infer<typeof ScoutPatchSchema>;
@@ -122,9 +124,9 @@ export interface Scout {
   instructions: string;
   model: string;
   effort: z.infer<typeof ScoutEffortSchema> | null;
-  maxTurns: number;
+  maxTurns: number | null;
   maxBudgetUsd: number | null;
-  timeoutMinutes: number;
+  timeoutMinutes: number | null;
   cwd: string | null;
   mcpServers: Record<string, ScoutMcpServer>;
   triggers: ScoutTrigger[];
@@ -244,4 +246,4 @@ export interface ScoutThread {
 }
 
 export const ScoutThreadCreateSchema = z.object({ scoutId: z.string().min(1).optional() });
-export const ScoutThreadMessageInputSchema = z.object({ message: z.string().trim().min(1).max(20_000) });
+export const ScoutThreadMessageInputSchema = z.object({ message: z.string().trim().min(1) });

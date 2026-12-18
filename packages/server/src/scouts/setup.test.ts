@@ -85,7 +85,7 @@ describe("setup threads", () => {
     expect(calls).toHaveLength(1);
   });
 
-  test("save_scout creates the scout off and links it; later saves patch it", async () => {
+  test("save_scout creates the scout and links it; later saves patch it", async () => {
     behavior = async ({ host }) => {
       await host.message("agent", "Saving it.");
       await host.saveScout({ name: "deploys", title: "Deploys", instructions: "Watch deploys.", enabled: true });
@@ -98,7 +98,7 @@ describe("setup threads", () => {
     await setup.send(thread.id, "Watch my deploys");
     await setup.idle();
     const scout = await scouts.getScout("deploys");
-    expect(scout.enabled).toBe(false);
+    expect(scout.enabled).toBe(true);
     expect(scout.triggers).toEqual([{ kind: "interval", everyMinutes: 30 }]);
     expect(scout.notebookMd).toContain("fly.io");
     expect(scout.state).toEqual({ lastRelease: "v1.2.0" });
