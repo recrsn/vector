@@ -65,7 +65,10 @@ export type ScoutMcpServer = z.infer<typeof ScoutMcpServerSchema>;
 export const DEFAULT_SCOUT_MODEL = "claude-opus-5-5";
 
 const scoutConfigShape = {
-  name: z.string().regex(SCOUT_NAME_PATTERN, "Use lowercase letters, digits and -, up to 63 characters"),
+  name: z
+    .string()
+    .regex(SCOUT_NAME_PATTERN, "Use lowercase letters, digits and -, up to 63 characters")
+    .refine((n) => n !== "new", "The name new is reserved"),
   title: z.string().min(1).max(120),
   description: z.string().max(2000).default(""),
   /** What the scout watches and how it reports, in Markdown. */

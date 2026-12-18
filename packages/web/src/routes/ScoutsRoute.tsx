@@ -4,7 +4,6 @@ import { useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 import {
   cancelScoutRun,
-  createScout,
   deleteScout,
   fetchScout,
   fetchScoutRun,
@@ -16,7 +15,6 @@ import {
 } from "../api.ts";
 import { useApp } from "../app-context.ts";
 import { useStack, useWide } from "../lib/layout.ts";
-import { ScoutForm } from "../views/ScoutForm.tsx";
 import { type ScoutActions, ScoutsView } from "../views/Scouts.tsx";
 
 /** Run an action; show a toast for the outcome. */
@@ -36,7 +34,6 @@ export function ScoutsRoute() {
   const { scoutReloads } = useApp();
   const [scouts, setScouts] = useState<Scout[] | null>(null);
   const [detail, setDetail] = useState<ScoutDetail | null>(null);
-  const [form, setForm] = useState<{ scout: Scout | null } | null>(null);
   const [bump, setBump] = useState(0);
   const refresh = useCallback(() => setBump((n) => n + 1), []);
   const wide = useWide();
@@ -98,7 +95,7 @@ export function ScoutsRoute() {
           await runScoutNow(scout.id);
           refresh();
         }),
-      edit: (scout) => setForm({ scout }),
+      edit: (scout) => navigate(`/scouts/${scout.name}/edit`),
       remove: (scout) =>
         attempt(`${scout.title} is deleted.`, async () => {
           await deleteScout(scout.id);
@@ -128,37 +125,14 @@ export function ScoutsRoute() {
   if (scouts === null) return null;
   const focus = detail && detail.name === name ? detail : null;
   return (
-    <>
-      <ScoutsView
-        scouts={scouts}
-        focus={focus}
-        layout={wide ? "split" : name ? "detail" : "list"}
-        onSelect={select}
-        onBack={stack.back}
-        onCreate={() => setForm({ scout: null })}
-        actions={actions}
-      />
-      {form && (
-        <ScoutForm
-          key={form.scout?.id ?? "new"}
-          open
-          scout={form.scout}
-          onOpenChange={(open) => {
-            if (!open) setForm(null);
-          }}
-          onSave={async (body) => {
-            if (form.scout) {
-              await updateScout(form.scout.id, body);
-              toast.success("Scout saved.");
-            } else {
-              const created = await createScout(body);
-              toast.success(`${created.title} is ready.`);
-              navigate(`/scouts/${created.name}`);
-            }
-            refresh();
-          }}
-        />
-      )}
-    </>
+    <ScoutsView
+      scouts={scouts}
+      focus={focus}
+      layout={wide ? "split" : name ? "detail" : "list"}
+      onSelect={select}
+      onBack={stack.back}
+      onCreate={() => navigate("/scouts/new")}
+      actions={actions}
+    />
   );
 }

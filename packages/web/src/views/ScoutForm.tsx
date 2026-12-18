@@ -2,7 +2,6 @@ import type { ItemKind, Scout, ScoutTrigger, ScoutWebhookTarget } from "@vector/
 import { Alert, AlertDescription } from "@vector/ui/components/ui/alert";
 import { Button } from "@vector/ui/components/ui/button";
 import { Checkbox } from "@vector/ui/components/ui/checkbox";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@vector/ui/components/ui/dialog";
 import { Input } from "@vector/ui/components/ui/input";
 import { Label } from "@vector/ui/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@vector/ui/components/ui/native-select";
@@ -143,16 +142,14 @@ function Field({ label, hint, children }: { label: string; hint?: ReactNode; chi
   );
 }
 
-/** Create a scout, or edit one when `scout` is set. */
+/** The form on the new and edit scout pages. Edits `scout` when it is set. */
 export function ScoutForm({
-  open,
   scout,
-  onOpenChange,
+  onCancel,
   onSave,
 }: {
-  open: boolean;
   scout: Scout | null;
-  onOpenChange: (open: boolean) => void;
+  onCancel: () => void;
   onSave: (body: Record<string, unknown>) => Promise<void>;
 }) {
   const [draft, setDraft] = useState<Draft>(() => draftFrom(scout));
@@ -169,7 +166,6 @@ export function ScoutForm({
     setSaving(true);
     try {
       await onSave(toBody(draft, editing));
-      onOpenChange(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -178,12 +174,7 @@ export function ScoutForm({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl">
-        <form onSubmit={submit} className="grid gap-5">
-          <DialogHeader>
-            <DialogTitle>{editing ? `Edit ${scout.title}` : "New scout"}</DialogTitle>
-          </DialogHeader>
+        <form onSubmit={submit} className="grid max-w-2xl gap-5">
 
           <Field label="Name">
             {(id) => (
@@ -359,22 +350,20 @@ export function ScoutForm({
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           )}
-          <DialogFooter className="items-center sm:justify-between">
+          <div className="flex items-center justify-between gap-3">
             <label className="flex items-center gap-2 text-sm">
               <Switch checked={draft.enabled} onCheckedChange={(on) => set("enabled", on)} />
               {draft.enabled ? "On" : "Off"}
             </label>
             <div className="flex gap-2">
-              <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+              <Button type="button" variant="outline" onClick={onCancel}>
                 Cancel
               </Button>
               <Button type="submit" disabled={saving}>
                 {saving ? "Saving…" : editing ? "Save" : "Create scout"}
               </Button>
             </div>
-          </DialogFooter>
+          </div>
         </form>
-      </DialogContent>
-    </Dialog>
   );
 }
