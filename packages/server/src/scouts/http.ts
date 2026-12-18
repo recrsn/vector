@@ -3,7 +3,9 @@ import {
   ScoutPatchSchema,
   ScoutThreadCreateSchema,
   ScoutThreadMessageInputSchema,
+  ScoutTrackSignalInputSchema,
   type ScoutDetail,
+  type ScoutTrackSignalInput,
 } from "@vector/shared";
 import { z } from "zod";
 import { VectorError, type VectorStore } from "../store.ts";
@@ -22,12 +24,40 @@ export interface ScoutServices {
 
 export async function scoutDetail(services: ScoutServices, vector: VectorStore, idOrName: string): Promise<ScoutDetail> {
   const scout = await services.store.getScout(idOrName);
-  const [runs, revisions, timeline] = await Promise.all([
+  const [runs, revisions, timeline, watches, standing] = await Promise.all([
     services.store.listRuns(scout.id, 30),
     services.store.listRevisions(scout.id, 30),
     scoutTimeline(vector, services.store, scout, 60),
+    services.store.watches.listWatches(scout.id),
+    services.store.watches.standingSignals(scout.id),
   ]);
-  return { ...scout, runs, revisions, timeline };
+  return { ...scout, runs, revisions, timeline, watches, standing };
+}
+
+/**
+ * Another agent or a person asks a scout to track a signal for a subject.
+ * The watch is created pending if it does not exist; the scout starts its
+ * window when it sees the subject ship. Asking again returns the same rows.
+ */
+export async function trackSignal(services: ScoutServices, scoutRef: string, input: ScoutTrackSignalInput, via: "agent" | "person") {
+  const { store, manager } = services;
+  const scout = await store.getScout(scoutRef);
+  const by = { kind: via, name: input.requestedBy } as const;
+  const { watch, created: watchCreated } = await store.watches.openWatch(scout.id, input.watch, by);
+  const { signal, created } = await store.watches.upsertSignal(scout.id, watch.id, input.signal, by);
+  let woke: { runId: string | null; skipped?: string } | null = null;
+  if (input.wake) {
+    if (!scout.enabled) woke = { runId: null, skipped: "The scout is off." };
+    else {
+      const res = await manager.dispatch(scout.id, {
+        kind: "manual",
+        detail: { by: "signal", requestedBy: input.requestedBy, watch: watch.key, signal: signal.key },
+      });
+      woke = { runId: res.run?.id ?? null, ...(res.skipped ? { skipped: res.skipped } : {}) };
+    }
+  }
+  await manager.afterConfigChange(scout.id);
+  return { scout: scout.name, watch: await store.watches.getWatch(scout.id, watch.id), signal, created, watchCreated, woke };
 }
 
 /** Read the inbound webhook body as JSON, or as text when it is not JSON. */
@@ -116,6 +146,12 @@ export async function handleScoutApi(
     const body = await readTriggerBody(req);
     const res = await manager.dispatch(scout.id, { kind: "webhook", detail: { body } });
     return Response.json(res, { status: res.run ? 202 : 200 });
+  }
+
+  if (rest === "signals" && req.method === "POST") {
+    const input = ScoutTrackSignalInputSchema.parse(await req.json());
+    const res = await trackSignal(services, id, input, "agent");
+    return Response.json(res, { status: res.created ? 201 : 200 });
   }
 
   const runMatch = rest.match(/^runs\/([^/]+)(\/cancel)?$/);

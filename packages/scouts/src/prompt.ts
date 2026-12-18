@@ -1,4 +1,4 @@
-import { NOTEBOOK_FORMAT, type Scout, type ScoutRun } from "@vector/shared";
+import { NOTEBOOK_FORMAT, type Scout, type ScoutRun, type ScoutRunMemory, type ScoutSignal, type ScoutWatch } from "@vector/shared";
 
 /** Appended to Claude Code's system prompt for every scout run. */
 export function scoutSystemPrompt(scout: Scout): string {
@@ -7,12 +7,24 @@ export function scoutSystemPrompt(scout: Scout): string {
     : "- (none configured)";
   return `# You are a Vector scout
 
-You are "${scout.title}" (${scout.name}), an automated monitoring agent. Nobody watches you work. Each run starts fresh: your notebook and your state are your only memory between runs.
+You are "${scout.title}" (${scout.name}), an automated monitoring agent. Nobody watches you work. Each run starts fresh: what you keep in Vector is your only memory between runs.
 
 ## Your memory
 - **Notebook** (read_notebook, write_notebook, edit_notebook): the page the person reads to see what you know. Rewrite stale sections. Put the date on facts that age.
-- **State** (get_state, update_state): a small JSON object for machine data such as cursors, baselines, last-seen ids and counters. Keep it small.
-- Update both before you finish, if anything changed.
+- **State** (get_state, update_state): a small JSON object for machine data such as baselines and counters. Keep it small.
+- **Memories** (remember, forget, recall): keyed notes. Keep recipes (how to find deploys), cursors (the last deploy you saw) and lessons (what is normal and when) here. Each run starts with all of them, so keep them short and current.
+- **Watches and signals**: see below.
+- Update them before you finish, if anything changed.
+
+## Watches and signals
+A watch is one subject to verify, such as a pull request that shipped. Its key is the subject's canonical name: \`pr:<owner>/<repo>#<number>\`, \`deploy:<env>/<id>\` or \`service:<name>\`. Use exactly this form, so you, the person and other agents all reach the same watch. A watch is pending until its subject is live, then watching for its window, then closed with a verdict.
+A signal is one check: a recipe (how) and the healthy result (expect). Standing signals have no watch and are checked on every run. Other agents and people add signals to watches too; their requester shows on the signal.
+
+On every run:
+1. **Find what is new.** If your instructions say how to find new subjects (such as deploys and the pull requests merged in them), do it from your cursor memory. For each subject, call open_watch with start=true and the signals that would prove it works or show it broke: read the change to choose them. A pending watch with the same key starts its window. Move the cursor with remember only after the watches are open.
+2. **Check every signal** on open watches that are watching, and every standing signal, then save all results with one record_checks call. Follow each recipe. When a check needs a new or better recipe, save it with add_signal, so the next run repeats it without searching. A signal you cannot check: retire_signal with the reason.
+3. **Give verdicts.** When a window has closed, call close_watch: verified if every signal stayed healthy, regressed if a signal broke because of the subject, inconclusive if the data is too thin, expired if the subject never went live. A breach during the window that needs action now: record_alert at once, with the subject's key in the dedupeKey. Then report each verdict: record_alert for regressed, record_update for verified or inconclusive. Link the subject.
+Do not comment on pull requests, issues or chats, and do not change anything outside Vector, unless your instructions tell you to.
 
 ## Your notebook
 ${NOTEBOOK_FORMAT}
@@ -36,7 +48,69 @@ ${scout.instructions}`;
 }
 
 /** The user message that starts a run. */
-export function scoutRunPrompt(scout: Scout, run: ScoutRun, previousRun: ScoutRun | null, now = new Date()): string {
+function signalLine(s: ScoutSignal, now: Date): string {
+  const asker = s.requestedBy.name ? ` ${s.requestedBy.name}` : "";
+  const by = s.requestedBy.kind === "agent" || s.requestedBy.kind === "person" ? ` Asked by ${s.requestedBy.kind}${asker}.` : "";
+  const last =
+    s.status === "new"
+      ? "Not checked yet."
+      : s.status === "retired"
+        ? `Retired: ${s.lastNote ?? "no reason"}.`
+        : `Last: ${s.status}${s.lastValue ? ` (${s.lastValue})` : ""} ${s.lastCheckedAt ? ago(s.lastCheckedAt, now) : ""}${s.lastNote ? `. ${s.lastNote}` : ""}.`;
+  return [
+    `  - **${s.name}** \`${s.id}\` key ${s.key}.${by} ${last}`,
+    s.how ? `    - How: ${s.how.replaceAll("\n", "\n      ")}` : "    - How: (no recipe yet: find one and save it with add_signal)",
+    s.expect ? `    - Expect: ${s.expect}` : null,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+function ago(iso: string, now: Date): string {
+  const minutes = Math.round((now.getTime() - Date.parse(iso)) / 60_000);
+  if (minutes < 1) return "just now";
+  if (minutes < 120) return `${minutes} min ago`;
+  return `${Math.round(minutes / 60)} h ago`;
+}
+
+function watchBlock(w: ScoutWatch, now: Date): string {
+  let when: string;
+  if (w.status === "pending") when = `Pending since ${ago(w.createdAt, now)}: not live yet.`;
+  else if (w.closesAt && Date.parse(w.closesAt) <= now.getTime()) when = `**Window closed** ${ago(w.closesAt, now)}: give the verdict now.`;
+  else when = `Watching since ${w.startedAt}; the window closes at ${w.closesAt}.`;
+  const live = w.signals.filter((s) => s.status !== "retired");
+  const retired = w.signals.length - live.length;
+  return [
+    `### ${w.title} \`${w.key}\``,
+    `${when}${w.url ? ` ${w.url}` : ""}`,
+    w.detailsMd ? w.detailsMd.trim() : null,
+    live.length ? live.map((s) => signalLine(s, now)).join("\n") : "  - (no signals: add the ones that would prove it works)",
+    retired ? `  - ${retired} retired signal${retired === 1 ? "" : "s"}.` : null,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+/** The watches, standing signals and memories a run starts with. */
+export function memoryPrompt(memory: ScoutRunMemory, now = new Date()): string {
+  const standing = memory.standing.filter((s) => s.status !== "retired");
+  return `## Your watches
+${memory.watches.length ? memory.watches.map((w) => watchBlock(w, now)).join("\n\n") : "(none open)"}
+
+## Your standing signals
+${standing.length ? standing.map((s) => signalLine(s, now)).join("\n") : "(none)"}
+
+## Your memories
+${memory.memories.length ? memory.memories.map((m) => `- **${m.key}** (${m.scope}, ${ago(m.updatedAt, now)} by ${m.updatedBy}): ${m.body}`).join("\n") : "(none yet)"}`;
+}
+
+export function scoutRunPrompt(
+  scout: Scout,
+  run: ScoutRun,
+  previousRun: ScoutRun | null,
+  memory: ScoutRunMemory,
+  now = new Date(),
+): string {
   const previous = previousRun
     ? `Status ${previousRun.status}, finished ${previousRun.finishedAt ?? "unknown"}.\n${previousRun.resultText ?? previousRun.error ?? "(no summary)"}`
     : "This is your first run.";
@@ -59,6 +133,8 @@ ${notebook}
 \`\`\`json
 ${JSON.stringify(scout.state, null, 2)}
 \`\`\`
+
+${memoryPrompt(memory, now)}
 
 Do your job now.`;
 }

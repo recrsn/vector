@@ -19,6 +19,15 @@ const OWN_TOOLS: Record<string, [string, string]> = {
   list_items: ["Looked at Vector items", "Looking at Vector items"],
   get_item: ["Read a Vector item", "Reading a Vector item"],
   ask: ["Asked a question", "Asking a question"],
+  list_watches: ["Read the watches", "Reading the watches"],
+  get_watch: ["Read a watch", "Reading a watch"],
+  open_watch: ["Opened a watch", "Opening a watch"],
+  add_signal: ["Saved a signal", "Saving a signal"],
+  retire_signal: ["Retired a signal", "Retiring a signal"],
+  close_watch: ["Closed a watch", "Closing a watch"],
+  remember: ["Saved a memory", "Saving a memory"],
+  forget: ["Deleted a memory", "Deleting a memory"],
+  recall: ["Searched memories", "Searching memories"],
 };
 
 const VERBS: Record<string, [string, string]> = {

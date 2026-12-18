@@ -185,7 +185,67 @@ export interface ScoutThreadMessagesTable {
   created_at: string;
 }
 
+export interface ScoutWatchesTable {
+  id: string;
+  scout_id: string;
+  key: string;
+  title: string;
+  url: string | null;
+  details_md: string;
+  status: string;
+  window_minutes: number;
+  started_at: string | null;
+  closes_at: string | null;
+  closed_at: string | null;
+  verdict_md: string | null;
+  created_by_json: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ScoutSignalsTable {
+  id: string;
+  scout_id: string;
+  watch_id: string | null;
+  key: string;
+  name: string;
+  how: string;
+  expect: string;
+  status: string;
+  last_value: string | null;
+  last_note: string | null;
+  last_checked_at: string | null;
+  requested_by_json: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ScoutObservationsTable {
+  id: Generated<number>;
+  signal_id: string;
+  scout_id: string;
+  run_id: string | null;
+  at: string;
+  status: string;
+  value: string | null;
+  note: string | null;
+}
+
+export interface ScoutMemoriesTable {
+  scout_id: string;
+  key: string;
+  scope: string;
+  body: string;
+  updated_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface Database {
+  scout_watches: ScoutWatchesTable;
+  scout_signals: ScoutSignalsTable;
+  scout_observations: ScoutObservationsTable;
+  scout_memories: ScoutMemoriesTable;
   scout_threads: ScoutThreadsTable;
   scout_thread_messages: ScoutThreadMessagesTable;
   scouts: ScoutsTable;
@@ -215,3 +275,7 @@ export type ScoutRow = Selectable<ScoutsTable>;
 export type ScoutRunRow = Selectable<ScoutRunsTable>;
 export type ScoutNotebookRevisionRow = Selectable<ScoutNotebookRevisionsTable>;
 export type ScoutThreadRow = Selectable<ScoutThreadsTable>;
+export type ScoutWatchRow = Selectable<ScoutWatchesTable>;
+export type ScoutSignalRow = Selectable<ScoutSignalsTable>;
+export type ScoutObservationRow = Selectable<ScoutObservationsTable>;
+export type ScoutMemoryRow = Selectable<ScoutMemoriesTable>;

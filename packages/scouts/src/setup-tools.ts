@@ -2,6 +2,7 @@ import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import type { SetupHost } from "./host.ts";
 import { mergeState } from "./tools.ts";
+import { watchTools } from "./watch-tools.ts";
 
 /** The in-process MCP server for the authoring agent. */
 export const SETUP_MCP_SERVER = "scout_setup";
@@ -161,6 +162,7 @@ Fields:
         guard(async ({ itemId }) => host.getItem(itemId)),
         { annotations: READ_ONLY },
       ),
+      ...watchTools(host, guard),
     ],
   });
 }

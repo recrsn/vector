@@ -13,6 +13,7 @@ import {
   ResolveDecisionInputSchema,
   ScoutInputSchema,
   ScoutPatchSchema,
+  ScoutTrackSignalInputSchema,
   UpdateItemInputSchema,
   WaitForDecisionInputSchema,
 } from "@vector/shared";
@@ -24,7 +25,7 @@ import {
   VectorError,
   type VectorStore,
 } from "../store.ts";
-import { scoutDetail, type ScoutServices } from "../scouts/http.ts";
+import { scoutDetail, type ScoutServices, trackSignal } from "../scouts/http.ts";
 import { signWebhookPayload } from "../webhook.ts";
 import { loadMcpUiHtml } from "./ui-loader.ts";
 
@@ -98,7 +99,8 @@ const SERVER_INSTRUCTIONS = `Vector is where you ask the person for decisions an
 - Read the person's note in resolution.note and follow it word for word.
 - Use record_update for progress the person does not need to act on, and record_alert for problems that need attention.
 - An alert is identified by its dedupeKey. Call record_alert again with the same key each time you check: send the latest title, summary, severity and bodyMd, and state "resolved" when it recovers. Each call adds an entry to the alert's timeline. A firing report reopens a resolved alert.
-- Scouts are monitoring agents that Vector runs on triggers. Use list_scouts and get_scout to read what they know, save_scout to set one up, and run_scout to start a run now.`;
+- Scouts are monitoring agents that Vector runs on triggers. Use list_scouts and get_scout to read what they know, save_scout to set one up, and run_scout to start a run now.
+- To have a scout verify something you changed, such as a pull request, call track_signal with the subject's canonical key (pr:<owner>/<repo>#<number>) and the signal that proves it works. Call it as soon as you know the signal, even before the change ships: the scout starts watching when it sees the change go live. get_scout shows each watch's signals and verdict.`;
 
 const MCP_UI_VIEWS = [
   {
@@ -504,6 +506,43 @@ const SCOUT_TOOL_DEFINITIONS = [
         enabled: { type: "boolean" },
       },
       required: ["name"],
+    },
+  },
+  {
+    name: "track_signal",
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    description:
+      "Ask a scout to track a signal for a subject, such as a pull request it should verify after release. Creates the subject's watch if it does not exist (pending until the scout sees the subject go live), and adds the signal to it. Asking again with the same keys returns the existing watch and signal with their latest results, so you can also use it to read the status.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        scout: { type: "string", description: "Scout id or name." },
+        watch: {
+          type: "object",
+          description: "The subject.",
+          properties: {
+            key: { type: "string", description: "Canonical subject name: pr:<owner>/<repo>#<number>, deploy:<env>/<id> or service:<name>." },
+            title: { type: "string", description: "What a person reads, such as #812 Faster checkout retries." },
+            url: { type: "string" },
+            detailsMd: { type: "string", description: "What changed and why it needs watching." },
+            windowMinutes: { type: "integer", minimum: 1, description: "How long to watch once live. Default 120." },
+          },
+          required: ["key"],
+        },
+        signal: {
+          type: "object",
+          properties: {
+            key: { type: "string", description: "Stable id within the watch. Defaults to a slug of the name." },
+            name: { type: "string", description: "What to watch, such as Checkout 5xx rate." },
+            how: { type: "string", description: "How to read it: the tool, query, command or URL." },
+            expect: { type: "string", description: "The healthy result, such as below 0.5% over 15 minutes." },
+          },
+          required: ["name"],
+        },
+        requestedBy: { type: "string", description: "Your name, such as release-bot." },
+        wake: { type: "boolean", description: "Start a run now instead of waiting for the scout's next wake." },
+      },
+      required: ["scout", "watch", "signal", "requestedBy"],
     },
   },
   {
@@ -1335,6 +1374,13 @@ export class VectorMcpServer {
         await manager.afterConfigChange(saved.id);
         const scout = await store.getScout(saved.id);
         const payload = { scout, created: !existing, uiUrl: `${this.options.baseUrl}/scouts/${scout.name}` };
+        return { content: [{ type: "text", text: JSON.stringify(payload, null, 2) }], structuredContent: payload };
+      }
+
+      case "track_signal": {
+        const { scout: ref, ...rest } = z.object({ scout: z.string().min(1) }).passthrough().parse(args);
+        const res = await trackSignal(this.options.scouts, ref, ScoutTrackSignalInputSchema.parse(rest), "agent");
+        const payload = { ...res, uiUrl: `${this.options.baseUrl}/scouts/${res.scout}` };
         return { content: [{ type: "text", text: JSON.stringify(payload, null, 2) }], structuredContent: payload };
       }
 

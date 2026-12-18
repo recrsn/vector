@@ -1,4 +1,4 @@
-import type { Scout, ScoutLogEntry, ScoutRun } from "@vector/shared";
+import type { Scout, ScoutLogEntry, ScoutRun, ScoutRunMemory } from "@vector/shared";
 import type { query } from "@anthropic-ai/claude-agent-sdk";
 
 /**
@@ -6,7 +6,7 @@ import type { query } from "@anthropic-ai/claude-agent-sdk";
  * and one run. Arguments arrive as the model sent them; the host validates
  * them and throws on bad input.
  */
-export interface ScoutHost {
+export type ScoutHost = {
   readNotebook(): Promise<{ bodyMd: string; revision: number }>;
   writeNotebook(bodyMd: string, note?: string): Promise<{ revision: number }>;
   getState(): Promise<Record<string, unknown>>;
@@ -19,7 +19,25 @@ export interface ScoutHost {
   getItem(itemId: string): Promise<unknown>;
   notify(input: Record<string, unknown>): Promise<unknown>;
   sendWebhook(target: string, event: string, payload: unknown): Promise<{ status: number }>;
+  /** Save the results of checking signals. Only runs check. */
+  recordChecks(input: Record<string, unknown>): Promise<unknown>;
   log(entry: Omit<ScoutLogEntry, "at">): void;
+} & WatchHost;
+
+/**
+ * Watches, signals and memories. A run and the setup thread both use them;
+ * the server tags each write with who made it.
+ */
+export interface WatchHost {
+  listWatches(input: Record<string, unknown>): Promise<unknown>;
+  getWatch(input: Record<string, unknown>): Promise<unknown>;
+  openWatch(input: Record<string, unknown>): Promise<unknown>;
+  addSignal(input: Record<string, unknown>): Promise<unknown>;
+  retireSignal(input: Record<string, unknown>): Promise<unknown>;
+  closeWatch(input: Record<string, unknown>): Promise<unknown>;
+  remember(input: Record<string, unknown>): Promise<unknown>;
+  forget(key: string): Promise<unknown>;
+  recall(input: Record<string, unknown>): Promise<unknown>;
 }
 
 /** The SDK's query function. Tests pass a fake. */
@@ -29,6 +47,8 @@ export interface RunScoutParams {
   scout: Scout;
   run: ScoutRun;
   previousRun: ScoutRun | null;
+  /** Open watches, standing signals and memories at the start of the run. */
+  memory: ScoutRunMemory;
   host: ScoutHost;
   query: QueryFn;
   /** Absolute path of the `claude` executable. */
@@ -49,7 +69,7 @@ export interface ScoutRunOutcome {
  * What the authoring agent may do. The server implements it, bound to one
  * setup thread. Arguments arrive as the model sent them; the host validates.
  */
-export interface SetupHost {
+export type SetupHost = {
   /** The thread's scout, or null before the agent creates it. */
   getScout(): Promise<Scout | null>;
   /** Create the scout (off) or patch it. Returns the saved scout. */
@@ -70,7 +90,7 @@ export interface SetupHost {
   ask(question: string, options: { label: string; description?: string }[], multiSelect: boolean): Promise<void>;
   /** Live progress that is not stored: reply text as it streams, or the tool in use. */
   stream(event: SetupStreamEvent): void;
-}
+} & WatchHost;
 
 export type SetupStreamEvent = { kind: "text"; text: string } | { kind: "tool"; name: string } | { kind: "reset" };
 

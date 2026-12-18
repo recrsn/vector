@@ -13,8 +13,11 @@ import {
 } from "@vector/ui/components/ui/trace";
 import { clockTime } from "@vector/ui/lib/format.ts";
 import {
+  Activity,
   Bell,
   BookOpen,
+  Brain,
+  Eye,
   CircleAlert,
   Database,
   FileText,
@@ -89,6 +92,28 @@ function describe({ name, args }: Tool): { title: string; icon: LucideIcon } {
     case "list_items":
     case "get_item":
       return { title: "Looked at Vector items", icon: Search };
+    case "list_watches":
+      return { title: "Read the watches", icon: Eye };
+    case "get_watch":
+      return { title: `Read the watch${quote("watch")}`, icon: Eye };
+    case "open_watch":
+      return { title: `${args.start ? "Started watching" : "Opened a watch on"} ${str(args, "title") || str(args, "key") || "a subject"}`, icon: Eye };
+    case "close_watch":
+      return { title: `Closed ${str(args, "watch") || "a watch"}${str(args, "verdict") ? ` as ${str(args, "verdict")}` : ""}`, icon: Eye };
+    case "add_signal":
+      return { title: `Saved the signal${quote("name")}`, icon: Activity };
+    case "retire_signal":
+      return { title: "Retired a signal", icon: Activity };
+    case "record_checks": {
+      const n = Array.isArray(args.checks) ? args.checks.length : 0;
+      return { title: n ? `Saved ${n} check result${n === 1 ? "" : "s"}` : "Saved check results", icon: Activity };
+    }
+    case "remember":
+      return { title: `Saved the memory${quote("key")}`, icon: Brain };
+    case "forget":
+      return { title: `Deleted the memory${quote("key")}`, icon: Brain };
+    case "recall":
+      return { title: "Searched its memories", icon: Brain };
     default:
       return { title: name.replaceAll("_", " "), icon: name.startsWith("Todo") ? Settings2 : Wrench };
   }

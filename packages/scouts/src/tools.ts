@@ -1,6 +1,7 @@
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import type { ScoutHost } from "./host.ts";
+import { checkTool, watchTools } from "./watch-tools.ts";
 
 /** The in-process MCP server name. Tools show to the model as mcp__vector__<name>. */
 export const SCOUT_MCP_SERVER = "vector";
@@ -232,6 +233,8 @@ export function createScoutTools(host: ScoutHost) {
         guard(async ({ target, event, payload }) => host.sendWebhook(target, event, payload)),
         { annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true } },
       ),
+      ...watchTools(host, guard),
+      checkTool(host, guard),
     ],
   });
 }

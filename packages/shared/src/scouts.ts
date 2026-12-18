@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { type AlertTimelineEntry, ItemKindSchema, MetadataSchema, type Severity, SeveritySchema, type VectorItem } from "./schemas.ts";
+import type { ScoutSignal, ScoutWatch } from "./watches.ts";
 
 /**
  * Scouts: monitoring agents that run on the Claude Agent SDK. Each scout has
@@ -222,6 +223,10 @@ export interface ScoutDetail extends Scout {
   runs: ScoutRun[];
   timeline: ScoutTimelineEvent[];
   revisions: Omit<ScoutNotebookRevision, "bodyMd">[];
+  /** Open watches, then the most recently closed. */
+  watches: ScoutWatch[];
+  /** Signals the scout checks on every run. */
+  standing: ScoutSignal[];
 }
 
 export const ScoutNotifyInputSchema = z.object({

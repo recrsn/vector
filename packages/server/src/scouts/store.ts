@@ -17,6 +17,7 @@ import {
 import type { Kysely } from "kysely";
 import type { Database, ScoutNotebookRevisionRow, ScoutRow, ScoutRunRow } from "../db/types.ts";
 import { VectorError } from "../store.ts";
+import { WatchStore } from "./watches.ts";
 
 const SEVERITY_RANK: Record<Severity, number> = { P0: 0, P1: 1, P2: 2, info: 3 };
 
@@ -73,7 +74,12 @@ function mapRevision(row: ScoutNotebookRevisionRow): ScoutNotebookRevision {
 }
 
 export class ScoutStore {
-  constructor(private readonly db: Kysely<Database>) {}
+  /** Watches, signals and memories of these scouts. */
+  readonly watches: WatchStore;
+
+  constructor(private readonly db: Kysely<Database>) {
+    this.watches = new WatchStore(db);
+  }
 
   private async mapScout(row: ScoutRow): Promise<Scout> {
     const last = await this.db

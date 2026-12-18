@@ -473,6 +473,76 @@ const migration007ThreadMessageData: Migration = {
   },
 };
 
+const migration008ScoutWatches: Migration = {
+  async up(db: Kysely<unknown>) {
+    const run = (q: string) => sql.raw(q).execute(db);
+    await run(`CREATE TABLE scout_watches (
+      id TEXT PRIMARY KEY,
+      scout_id TEXT NOT NULL REFERENCES scouts (id) ON DELETE CASCADE,
+      key TEXT NOT NULL,
+      title TEXT NOT NULL,
+      url TEXT,
+      details_md TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL,
+      window_minutes INTEGER NOT NULL,
+      started_at TEXT,
+      closes_at TEXT,
+      closed_at TEXT,
+      verdict_md TEXT,
+      created_by_json TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE (scout_id, key))`);
+    await run(`CREATE INDEX idx_scout_watches_status ON scout_watches (scout_id, status)`);
+
+    await run(`CREATE TABLE scout_signals (
+      id TEXT PRIMARY KEY,
+      scout_id TEXT NOT NULL REFERENCES scouts (id) ON DELETE CASCADE,
+      watch_id TEXT REFERENCES scout_watches (id) ON DELETE CASCADE,
+      key TEXT NOT NULL,
+      name TEXT NOT NULL,
+      how TEXT NOT NULL DEFAULT '',
+      expect TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'new',
+      last_value TEXT,
+      last_note TEXT,
+      last_checked_at TEXT,
+      requested_by_json TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL)`);
+    // A standing signal has no watch; its key is unique among the scout's standing signals.
+    await run(`CREATE UNIQUE INDEX idx_scout_signals_key ON scout_signals (scout_id, COALESCE(watch_id, ''), key)`);
+
+    await run(`CREATE TABLE scout_observations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      signal_id TEXT NOT NULL REFERENCES scout_signals (id) ON DELETE CASCADE,
+      scout_id TEXT NOT NULL REFERENCES scouts (id) ON DELETE CASCADE,
+      run_id TEXT,
+      at TEXT NOT NULL,
+      status TEXT NOT NULL,
+      value TEXT,
+      note TEXT)`);
+    await run(`CREATE INDEX idx_scout_observations_signal ON scout_observations (signal_id, at)`);
+
+    await run(`CREATE TABLE scout_memories (
+      scout_id TEXT NOT NULL REFERENCES scouts (id) ON DELETE CASCADE,
+      key TEXT NOT NULL,
+      scope TEXT NOT NULL DEFAULT 'scout',
+      body TEXT NOT NULL,
+      updated_by TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (scout_id, key))`);
+  },
+
+  async down(db: Kysely<unknown>) {
+    await db.schema.dropTable("scout_memories").ifExists().execute();
+    await db.schema.dropTable("scout_observations").ifExists().execute();
+    await db.schema.dropTable("scout_signals").ifExists().execute();
+    await db.schema.dropTable("scout_watches").ifExists().execute();
+  },
+};
+
 export const vectorMigrationProvider: MigrationProvider = {
   async getMigrations() {
     return {
@@ -483,6 +553,7 @@ export const vectorMigrationProvider: MigrationProvider = {
       "005_scout_threads": migration005ScoutThreads,
       "006_optional_scout_limits": migration006OptionalScoutLimits,
       "007_thread_message_data": migration007ThreadMessageData,
+      "008_scout_watches": migration008ScoutWatches,
     };
   },
 };

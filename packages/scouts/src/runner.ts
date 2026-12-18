@@ -75,7 +75,7 @@ export async function runScout(params: RunScoutParams): Promise<ScoutRunOutcome>
 
   try {
     let outcome: ScoutRunOutcome | null = null;
-    for await (const msg of params.query({ prompt: scoutRunPrompt(scout, run, previousRun), options })) {
+    for await (const msg of params.query({ prompt: scoutRunPrompt(scout, run, previousRun, params.memory), options })) {
       logMessage(params, msg);
       if (msg.type === "result") {
         if (msg.subtype === "success" && !msg.is_error) {

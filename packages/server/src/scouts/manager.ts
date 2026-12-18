@@ -20,6 +20,7 @@ import type { RunScoutParams, ScoutHost, ScoutRunOutcome } from "@vector/scouts"
 import { type StoreChangeEvent, VectorError, type VectorStore } from "../store.ts";
 import { signWebhookPayload } from "../webhook.ts";
 import type { ScoutStore } from "./store.ts";
+import { createCheckHost, createWatchHost } from "./watch-host.ts";
 
 /** Runs one scout turn. Production passes `runScout` from @vector/scouts. */
 export type ScoutRunner = (params: Omit<RunScoutParams, "query">) => Promise<ScoutRunOutcome>;
@@ -307,6 +308,7 @@ export class ScoutManager {
           scout,
           run,
           previousRun: await this.scouts.previousRun(scoutId, runId),
+          memory: await this.scouts.watches.runMemory(scoutId),
           host,
           claudePath,
           cwd,
@@ -365,8 +367,11 @@ export class ScoutManager {
     };
     const scouts = this.scouts;
     const store = this.store;
+    const changed = (scoutId: string) => this.emit({ type: "scout.changed", scoutId, runId });
 
     return {
+      ...createWatchHost(scouts.watches, async () => scout.id, { kind: "run", runId }, changed),
+      ...createCheckHost(scouts.watches, scout.id, runId, changed),
       async readNotebook() {
         const current = await scouts.getScout(scout.id);
         return { bodyMd: current.notebookMd, revision: current.notebookRevision };

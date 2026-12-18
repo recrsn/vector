@@ -2,13 +2,14 @@ export type {
   QueryFn,
   RunScoutParams,
   ScoutHost,
+  WatchHost,
   ScoutRunOutcome,
   SetupHost,
   SetupStreamEvent,
   SetupTurnOutcome,
   SetupTurnParams,
 } from "./host.ts";
-export { scoutRunPrompt, scoutSystemPrompt } from "./prompt.ts";
+export { memoryPrompt, scoutRunPrompt, scoutSystemPrompt } from "./prompt.ts";
 export { runScout } from "./runner.ts";
 export { runSetupTurn, toolLine } from "./setup.ts";
 export { SETUP_SYSTEM_PROMPT, setupTurnPrompt } from "./setup-prompt.ts";

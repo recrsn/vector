@@ -15,6 +15,7 @@ import { scoutTimeline } from "./timeline.ts";
 import { VectorError, type VectorStore } from "../store.ts";
 import type { ScoutManager } from "./manager.ts";
 import type { ScoutStore } from "./store.ts";
+import { createWatchHost } from "./watch-host.ts";
 import type { ScoutThreadStore } from "./threads.ts";
 
 /** Runs one setup turn. Production passes `runSetupTurn` from @vector/scouts. */
@@ -167,6 +168,7 @@ export class SetupManager {
       return scout;
     };
     return {
+      ...createWatchHost(scouts.watches, async () => (await need()).id, { kind: "setup" }, (scoutId) => manager.afterConfigChange(scoutId)),
       getScout: () => this.scoutOf(threadId),
       saveScout: async (input) => {
         const existing = await this.scoutOf(threadId);
