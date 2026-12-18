@@ -154,10 +154,6 @@ export async function saveScoutNotebook(id: string, bodyMd: string): Promise<voi
   await send("PUT", `${scoutPath(id)}/notebook`, { bodyMd }, "The notebook was not saved.");
 }
 
-export async function saveScoutState(id: string, state: Record<string, unknown>): Promise<void> {
-  await send("PUT", `${scoutPath(id)}/state`, { state }, "The state was not saved.");
-}
-
 export async function fetchNotebookRevision(id: string, revision: number): Promise<ScoutNotebookRevision> {
   return (await send<{ revision: ScoutNotebookRevision }>("GET", `${scoutPath(id)}/notebook/revisions/${revision}`, undefined, "Could not load this revision.")).revision;
 }

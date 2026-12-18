@@ -96,14 +96,6 @@ export async function handleScoutApi(
     return Response.json({ revision });
   }
 
-  if (rest === "state" && req.method === "PUT") {
-    const body = z.object({ state: z.record(z.string(), z.unknown()) }).parse(await req.json());
-    const scout = await store.getScout(id);
-    await store.setState(scout.id, body.state);
-    await manager.afterConfigChange(scout.id);
-    return Response.json({ ok: true });
-  }
-
   if (rest === "run" && req.method === "POST") {
     const scout = await store.getScout(id);
     const res = await manager.dispatch(scout.id, { kind: "manual", detail: { by: "web" } });

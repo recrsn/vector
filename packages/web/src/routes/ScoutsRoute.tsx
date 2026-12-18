@@ -10,7 +10,6 @@ import {
   fetchScouts,
   runScoutNow,
   saveScoutNotebook,
-  saveScoutState,
   updateScout,
 } from "../api.ts";
 import { useApp } from "../app-context.ts";
@@ -111,11 +110,6 @@ export function ScoutsRoute() {
       saveNotebook: (scout, bodyMd) =>
         attempt("Notebook saved.", async () => {
           await saveScoutNotebook(scout.id, bodyMd);
-          refresh();
-        }),
-      saveState: (scout, state) =>
-        attempt("State saved.", async () => {
-          await saveScoutState(scout.id, state);
           refresh();
         }),
     }),

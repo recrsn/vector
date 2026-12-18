@@ -213,7 +213,7 @@ function RunRow({
   );
 }
 
-function NotebookTab({ scout, onSave }: { scout: ScoutDetail; onSave: (bodyMd: string) => Promise<void> }) {
+function Notebook({ scout, onSave }: { scout: ScoutDetail; onSave: (bodyMd: string) => Promise<void> }) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(scout.notebookMd);
   useEffect(() => {
@@ -256,48 +256,6 @@ function NotebookTab({ scout, onSave }: { scout: ScoutDetail; onSave: (bodyMd: s
       ) : scout.notebookMd.trim() ? (
         <Markdown source={scout.notebookMd} />
       ) : null}
-    </div>
-  );
-}
-
-function StateTab({ scout, onSave }: { scout: ScoutDetail; onSave: (state: Record<string, unknown>) => Promise<void> }) {
-  const pretty = JSON.stringify(scout.state, null, 2);
-  const [text, setText] = useState(pretty);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => setText(pretty), [pretty]);
-  return (
-    <div className="grid gap-3">
-      <p className="text-xs text-muted-foreground">
-        The scout's machine memory: cursors, baselines and counters. It reads and writes this on every run.
-      </p>
-      <Textarea rows={14} value={text} onChange={(e) => setText(e.target.value)} className="font-mono text-xs" />
-      {error && (
-        <Alert variant="destructive">
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      )}
-      <Button
-        size="sm"
-        className="w-fit"
-        disabled={text === pretty}
-        onClick={async () => {
-          let parsed: unknown;
-          try {
-            parsed = JSON.parse(text);
-          } catch {
-            setError("This is not valid JSON.");
-            return;
-          }
-          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-            setError("The state must be a JSON object.");
-            return;
-          }
-          setError(null);
-          await onSave(parsed as Record<string, unknown>);
-        }}
-      >
-        Save state
-      </Button>
     </div>
   );
 }
@@ -355,7 +313,6 @@ export interface ScoutActions {
   cancel: (scout: Scout, runId: string) => Promise<void>;
   loadRun: (scout: Scout, runId: string) => Promise<ScoutRunDetail>;
   saveNotebook: (scout: Scout, bodyMd: string) => Promise<void>;
-  saveState: (scout: Scout, state: Record<string, unknown>) => Promise<void>;
 }
 
 function ScoutPane({ scout, actions }: { scout: ScoutDetail; actions: ScoutActions }) {
@@ -398,35 +355,31 @@ function ScoutPane({ scout, actions }: { scout: ScoutDetail; actions: ScoutActio
           )}
         </div>
       </header>
-      <Tabs defaultValue="notebook">
+      <Tabs defaultValue="overview">
         <TabsList>
-          <TabsTrigger value="notebook">Notebook</TabsTrigger>
-          <TabsTrigger value="runs">Runs{scout.runs.length ? ` · ${scout.runs.length}` : ""}</TabsTrigger>
-          <TabsTrigger value="state">State</TabsTrigger>
+          <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="settings">Settings</TabsTrigger>
         </TabsList>
-        <TabsContent value="notebook" className="pt-2">
-          <NotebookTab scout={scout} onSave={(md) => actions.saveNotebook(scout, md)} />
-        </TabsContent>
-        <TabsContent value="runs" className="pt-2">
-          {scout.runs.length ? (
-            <ol className="grid gap-2">
-              {scout.runs.map((run) => (
-                <RunRow
-                  key={run.id}
-                  scout={scout}
-                  run={run}
-                  loadRun={(runId) => actions.loadRun(scout, runId)}
-                  onCancel={(runId) => actions.cancel(scout, runId)}
-                />
-              ))}
-            </ol>
-          ) : (
-            <p className="text-sm text-muted-foreground">No runs yet.</p>
-          )}
-        </TabsContent>
-        <TabsContent value="state" className="pt-2">
-          <StateTab scout={scout} onSave={(state) => actions.saveState(scout, state)} />
+        <TabsContent value="overview" className="grid gap-8 pt-2">
+          <Notebook scout={scout} onSave={(md) => actions.saveNotebook(scout, md)} />
+          <section className="grid gap-2">
+            <h3 className="text-sm font-medium">Runs</h3>
+            {scout.runs.length ? (
+              <ol className="grid gap-2">
+                {scout.runs.map((run) => (
+                  <RunRow
+                    key={run.id}
+                    scout={scout}
+                    run={run}
+                    loadRun={(runId) => actions.loadRun(scout, runId)}
+                    onCancel={(runId) => actions.cancel(scout, runId)}
+                  />
+                ))}
+              </ol>
+            ) : (
+              <p className="text-sm text-muted-foreground">No runs yet.</p>
+            )}
+          </section>
         </TabsContent>
         <TabsContent value="settings" className="pt-2">
           <SettingsTab scout={scout} />
