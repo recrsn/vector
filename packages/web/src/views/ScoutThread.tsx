@@ -233,6 +233,8 @@ export function ScoutConversation({
   placeholder,
   empty,
   dock,
+  inline = false,
+  since = 0,
   onSend,
   onStop,
 }: {
@@ -243,12 +245,16 @@ export function ScoutConversation({
   empty?: ReactNode;
   /** Docked above the message box, such as the scout's summary. */
   dock?: ReactNode;
+  /** Inside another page: the box sits under the messages and the page does not follow new content. */
+  inline?: boolean;
+  /** Show only messages after this seq, such as those sent since the page opened. */
+  since?: number;
   onSend: (message: string) => Promise<void>;
   onStop: () => Promise<void>;
 }) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
-  const messages = thread?.messages ?? [];
+  const messages = (thread?.messages ?? []).filter((m) => m.seq > since);
   const running = thread?.status === "running";
   const live = useThreadStream(thread?.id, messages.length);
   const list = blocks(messages);
@@ -271,22 +277,23 @@ export function ScoutConversation({
   const listRef = useRef<HTMLOListElement>(null);
   const atBottom = useRef(true);
   useEffect(() => {
+    if (inline) return;
     const onScroll = () => {
       atBottom.current = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 120;
     };
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
-  }, []);
+  }, [inline]);
   useLayoutEffect(() => {
-    if (atBottom.current) window.scrollTo({ top: document.documentElement.scrollHeight });
+    if (!inline && atBottom.current) window.scrollTo({ top: document.documentElement.scrollHeight });
   }, [messages.length, live.text, live.tool, running]);
 
   // A question counts as answered once the person writes after it.
   const answerAfter = (seq: number) => messages.find((m) => m.seq > seq && m.role === "person")?.text ?? null;
 
   return (
-    <div className="flex min-h-[60dvh] flex-col">
-            <ol ref={listRef} className="grid flex-1 content-start gap-5 pt-2 pb-6">
+    <div className={cn("flex flex-col", !inline && "min-h-[60dvh]")}>
+            <ol ref={listRef} className={cn("grid flex-1 content-start gap-5", inline ? (list.length || running ? "pb-4" : "hidden") : "pt-2 pb-6")}>
               {list.length === 0 && empty && <li>{empty}</li>}
               {list.map((b) => (
                 <li key={b.kind === "message" ? b.message.seq : `t${b.seq}`} className="min-w-0">
@@ -325,7 +332,7 @@ export function ScoutConversation({
             </ol>
 
       <form
-        className="sticky bottom-0 grid gap-2 bg-gradient-to-t from-background from-85% to-transparent pt-6 pb-4"
+        className={cn("grid gap-2", !inline && "sticky bottom-0 bg-gradient-to-t from-background from-85% to-transparent pt-6 pb-4")}
         onSubmit={(e) => {
           e.preventDefault();
           void submit(text);

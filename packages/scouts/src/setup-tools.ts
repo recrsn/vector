@@ -131,6 +131,16 @@ Fields:
         { annotations: READ_ONLY },
       ),
       tool(
+        "get_timeline",
+        "What happened to the scout, newest first: each run (trigger, status, summary, error, cost, items it raised), each notebook revision, and each alert, decision and update it raised with its status and alert timeline. Use it to answer what the scout saw, did or reported.",
+        { limit: z.number().int().min(1).max(200).default(40) },
+        guard(async ({ limit }) => {
+          await needScout();
+          return host.timeline(limit);
+        }),
+        { annotations: READ_ONLY },
+      ),
+      tool(
         "list_items",
         "List Vector items (alerts, decisions, updates) to see what already arrives and from where. Filters: kind, status, severity, source, category, limit.",
         {

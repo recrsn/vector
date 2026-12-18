@@ -14,6 +14,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { PageHeader } from "../components/PageHeader.tsx";
 import { BackBar, type PaneLayout } from "./Inbox.tsx";
+import { ScoutChat } from "./ScoutChat.tsx";
 
 export function triggerLabel(t: ScoutTrigger): string {
   if (t.kind === "interval") {
@@ -362,6 +363,7 @@ function ScoutPane({ scout, actions }: { scout: ScoutDetail; actions: ScoutActio
         </TabsList>
         <TabsContent value="overview" className="grid gap-8 pt-2">
           <Notebook scout={scout} onSave={(md) => actions.saveNotebook(scout, md)} />
+          <ScoutChat key={scout.id} scout={scout} />
           <section className="grid gap-2">
             <h3 className="text-sm font-medium">Runs</h3>
             {scout.runs.length ? (

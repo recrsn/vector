@@ -6,6 +6,7 @@ import {
   type Scout,
   ScoutInputSchema,
   ScoutPatchSchema,
+  scoutSource,
   type ScoutSetupContext,
   type ScoutThread,
 } from "@vector/shared";
@@ -220,6 +221,62 @@ export class SetupManager {
         const item = await store.getItem({ itemId });
         if (!item) throw new Error(`Item not found: ${itemId}`);
         return item;
+      },
+      timeline: async (limit) => {
+        const scout = await need();
+        const [runs, revisions, items] = await Promise.all([
+          scouts.listRuns(scout.id, limit),
+          scouts.listRevisions(scout.id, limit),
+          store.listItems({ source: scoutSource(scout.name), limit }),
+        ]);
+        const details = await Promise.all(items.map((i) => (i.kind === "alert" ? store.getItem({ itemId: i.id }) : null)));
+        const clip = (text: string | null, max = 600) => (text && text.length > max ? `${text.slice(0, max)}…` : text);
+        const events: { at: string; [key: string]: unknown }[] = [
+          ...runs.map((r) => ({
+            at: r.queuedAt,
+            type: "run",
+            runId: r.id,
+            trigger: r.trigger.kind,
+            status: r.status,
+            costUsd: r.costUsd,
+            summary: clip(r.resultText),
+            error: clip(r.error),
+            itemIds: r.outputs.itemIds,
+            notebookRevisions: r.outputs.notebookRevisions,
+          })),
+          ...revisions.map((r) => ({
+            at: r.createdAt,
+            type: "notebook",
+            revision: r.revision,
+            by: r.runId ? `run ${r.runId}` : "a person or the setup agent",
+            note: r.note,
+          })),
+          ...items.map((i, n) => ({
+            at: i.createdAt,
+            type: i.kind,
+            itemId: i.id,
+            title: i.title,
+            summary: i.summary,
+            severity: i.severity,
+            status: i.status,
+            updatedAt: i.updatedAt,
+            ...(details[n]?.timeline
+              ? {
+                  timeline: details[n].timeline.slice(-10).map((t) => ({
+                    at: t.lastAt,
+                    kind: t.kind,
+                    state: t.state,
+                    status: t.status,
+                    severity: t.severity,
+                    summary: t.summary,
+                    repeats: t.repeats,
+                  })),
+                }
+              : {}),
+          })),
+        ];
+        events.sort((a, b) => b.at.localeCompare(a.at));
+        return { state: scout.state, events: events.slice(0, limit) };
       },
       ask: async (question, options, multiSelect) => {
         await threads.appendMessage(threadId, "question", question, { options, multiSelect });

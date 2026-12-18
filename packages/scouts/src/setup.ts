@@ -15,6 +15,7 @@ const OWN_TOOLS: Record<string, [string, string]> = {
   update_state: ["Set starting values", "Setting starting values"],
   start_test_run: ["Started a test run", "Starting a test run"],
   get_run: ["Checked the test run", "Waiting for the test run"],
+  get_timeline: ["Read what the scout did", "Reading what the scout did"],
   list_items: ["Looked at Vector items", "Looking at Vector items"],
   get_item: ["Read a Vector item", "Reading a Vector item"],
   ask: ["Asked a question", "Asking a question"],

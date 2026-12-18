@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { SetupTurnOutcome, SetupTurnParams } from "@vector/scouts";
+import { RecordAlertInputSchema } from "@vector/shared";
 import { createDatabase, type DbContext } from "../db/client.ts";
 import { createVectorApp } from "../http.ts";
 import { VectorStore } from "../store.ts";
@@ -13,6 +14,7 @@ const OK: SetupTurnOutcome = { ok: true, costUsd: 0.02, error: null };
 
 describe("setup threads", () => {
   let ctx: DbContext;
+  let store: VectorStore;
   let scouts: ScoutStore;
   let threads: ScoutThreadStore;
   let manager: ScoutManager;
@@ -23,7 +25,7 @@ describe("setup threads", () => {
 
   beforeEach(async () => {
     ctx = await createDatabase(":memory:");
-    const store = new VectorStore(ctx.db);
+    store = new VectorStore(ctx.db);
     scouts = new ScoutStore(ctx.db);
     threads = new ScoutThreadStore(ctx.db);
     calls = [];
@@ -173,5 +175,37 @@ describe("setup threads", () => {
     const run = after.messages.find((m) => m.role === "run")!;
     expect((await scouts.getRun(run.data!.runId!)).status).toBe("succeeded");
     expect(streamed).toEqual([{ kind: "text", text: "Look" }]);
+  });
+
+  test("get_timeline merges runs, notebook revisions and the scout's alerts, newest first", async () => {
+    let timeline: unknown;
+    behavior = async ({ host, resume }) => {
+      if (!resume) {
+        await host.saveScout({ name: "disk", title: "Disk", instructions: "Watch disk." });
+        await host.writeNotebook("Normal is 80%.");
+        await host.setState({ last: 82 });
+        await host.startRun();
+      } else {
+        timeline = await host.timeline(10);
+      }
+      return OK;
+    };
+    const thread = await threads.createThread(null);
+    await setup.send(thread.id, "Watch disk");
+    await setup.idle();
+    await manager.idle();
+    await Bun.sleep(5); // Keep the alert's time after the run's.
+    await store.recordAlert(RecordAlertInputSchema.parse({ title: "Disk 96% used", summary: "Free space is low.", severity: "P0", source: "scout:disk", dedupeKey: "scout:disk:disk" }));
+    await store.recordAlert(RecordAlertInputSchema.parse({ title: "Disk 70% used", summary: "Free space is back.", severity: "P0", state: "resolved", source: "scout:disk", dedupeKey: "scout:disk:disk" }));
+    await store.recordAlert(RecordAlertInputSchema.parse({ title: "Other", summary: "Not this scout.", source: "elsewhere", dedupeKey: "other" }));
+    await setup.send(thread.id, "Why did it alert?");
+    await setup.idle();
+    const t = timeline as { state: unknown; events: { type: string; at: string; status?: string; timeline?: { state: string | null }[] }[] };
+    expect(t.state).toEqual({ last: 82 });
+    expect(t.events.map((e) => e.type).sort()).toEqual(["alert", "notebook", "run"]);
+    expect(t.events[0]!.type).toBe("alert");
+    const alert = t.events[0]!;
+    expect(alert.timeline?.map((e) => e.state)).toEqual(["firing", "resolved"]);
+    expect(t.events.map((e) => e.at)).toEqual([...t.events.map((e) => e.at)].sort().reverse());
   });
 });

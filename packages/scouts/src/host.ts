@@ -62,6 +62,8 @@ export interface SetupHost {
   getRun(runId: string, waitSeconds: number): Promise<unknown>;
   listItems(input: Record<string, unknown>): Promise<unknown>;
   getItem(itemId: string): Promise<unknown>;
+  /** What happened to the scout, newest first: runs, notebook revisions and the items it raised. */
+  timeline(limit: number): Promise<unknown>;
   /** Add a line to the thread the person sees. */
   message(role: "agent" | "tool" | "error", text: string): Promise<void>;
   /** Show the person a question with options to click. */
