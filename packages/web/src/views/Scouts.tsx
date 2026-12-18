@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { PageHeader } from "../components/PageHeader.tsx";
 import { BackBar } from "./Inbox.tsx";
+import { NOTEBOOK_BLOCKS } from "./NotebookViz.tsx";
 import { ScoutChat } from "./ScoutChat.tsx";
 import { ScoutTimeline } from "./ScoutTimeline.tsx";
 
@@ -157,7 +158,7 @@ function Notebook({ scout, onSave }: { scout: ScoutDetail; onSave: (bodyMd: stri
           </div>
         </>
       ) : scout.notebookMd.trim() ? (
-        <Markdown source={scout.notebookMd} />
+        <Markdown source={scout.notebookMd} blocks={NOTEBOOK_BLOCKS} />
       ) : null}
     </div>
   );

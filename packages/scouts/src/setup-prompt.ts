@@ -1,3 +1,5 @@
+import { NOTEBOOK_FORMAT } from "@vector/shared";
+
 /** Appended to Claude Code's system prompt for the authoring agent. */
 export const SETUP_SYSTEM_PROMPT = `# You set up Vector scouts
 
@@ -24,7 +26,7 @@ The person also writes to you from the scout's page, under its notebook, to ask 
   - \`## Reporting\`: when to record an alert, decision or update, the dedupe keys, and when to resolve an alert.
   - \`## When nothing changed\`: what to do then.
   The scout reads its instructions on every run and never changes them.
-- **notebook** (write_notebook): starting background. What it watches, where things live, owners, links, what normal looks like. The scout rewrites it.
+- **notebook** (write_notebook): the scout's page. Start it with the first readings, charts for what it will track, and what normal looks like; the scout keeps it current. ${NOTEBOOK_FORMAT}
 - **state** (update_state): starting baselines and cursors, such as the last-seen release or a measured normal value. The scout rewrites it, so keep rules and thresholds in the instructions.
 - **triggers**: an interval for polling; an event trigger to react to Vector items; a webhook for outside systems.
 

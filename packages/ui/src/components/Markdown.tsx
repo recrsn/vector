@@ -184,7 +184,17 @@ function blockToken(token: Token, key: string): ReactNode {
   }
 }
 
-export function Markdown({ source, className = "" }: { source: string; className?: string }) {
+/** Renders a top-level fenced block by its language, such as ```chart. */
+export type CodeBlockRenderers = Record<string, (text: string) => ReactNode>;
+
+export function Markdown({ source, className = "", blocks }: { source: string; className?: string; blocks?: CodeBlockRenderers }) {
   const tokens = Lexer.lex(source, { gfm: true, breaks: false });
-  return <div className={`md space-y-2.5 text-ink-soft ${className}`}>{block(tokens)}</div>;
+  return (
+    <div className={`md space-y-2.5 text-ink-soft ${className}`}>
+      {tokens.map((token, i) => {
+        const render = token.type === "code" ? blocks?.[(token as Tokens.Code).lang ?? ""] : undefined;
+        return render ? <Fragment key={`b${i}`}>{render((token as Tokens.Code).text)}</Fragment> : blockToken(token, `${i}.`);
+      })}
+    </div>
+  );
 }
