@@ -1,33 +1,38 @@
-import type { ItemKind, Scout, ScoutItemChange, ScoutTrigger, ScoutWebhookTarget, Severity } from "@vector/shared";
+import type { ItemKind, Scout, ScoutTrigger, ScoutWebhookTarget } from "@vector/shared";
 import { Alert, AlertDescription } from "@vector/ui/components/ui/alert";
 import { Button } from "@vector/ui/components/ui/button";
 import { Checkbox } from "@vector/ui/components/ui/checkbox";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@vector/ui/components/ui/dialog";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@vector/ui/components/ui/dialog";
 import { Input } from "@vector/ui/components/ui/input";
 import { Label } from "@vector/ui/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@vector/ui/components/ui/native-select";
 import { Switch } from "@vector/ui/components/ui/switch";
 import { Textarea } from "@vector/ui/components/ui/textarea";
-import { Plus, Trash2 } from "lucide-react";
+import { ChevronRight, Plus, Trash2 } from "lucide-react";
 import { type ReactNode, useId, useState } from "react";
+import { triggerLabel } from "./Scouts.tsx";
 
-const CHANGES: ScoutItemChange[] = ["created", "updated", "resolved"];
-const KINDS: ItemKind[] = ["decision", "alert", "update"];
-const SEVERITIES: Severity[] = ["P0", "P1", "P2", "info"];
+const KINDS: ItemKind[] = ["alert", "decision", "update"];
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+const UNITS = { minutes: 1, hours: 60, days: 1440 } as const;
+type Unit = keyof typeof UNITS;
+const NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
+
+type EventTrigger = Extract<ScoutTrigger, { kind: "event" }>;
+/** One way to run. "keep" leaves a scout's several triggers as they are. */
+type When = "manual" | "interval" | "event" | "webhook" | "keep";
 
 interface Draft {
-  name: string;
   title: string;
-  description: string;
+  name: string;
+  nameTouched: boolean;
   instructions: string;
+  when: When;
+  every: string;
+  unit: Unit;
+  event: EventTrigger;
+  enabled: boolean;
+  description: string;
   model: string;
   effort: string;
   maxTurns: string;
@@ -35,17 +40,37 @@ interface Draft {
   timeoutMinutes: string;
   cwd: string;
   mcpServers: string;
-  triggers: ScoutTrigger[];
   webhooks: ScoutWebhookTarget[];
-  enabled: boolean;
+}
+
+const slug = (title: string) =>
+  title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 63);
+
+function splitInterval(minutes: number): { every: string; unit: Unit } {
+  if (minutes % 1440 === 0) return { every: String(minutes / 1440), unit: "days" };
+  if (minutes % 60 === 0) return { every: String(minutes / 60), unit: "hours" };
+  return { every: String(minutes), unit: "minutes" };
 }
 
 function draftFrom(scout: Scout | null): Draft {
+  const triggers = scout?.triggers ?? [];
+  const only = triggers.length === 1 ? triggers[0] : undefined;
+  const when: When = !scout ? "interval" : triggers.length === 0 ? "manual" : only ? only.kind : "keep";
+  const interval = only?.kind === "interval" ? splitInterval(only.everyMinutes) : { every: "1", unit: "hours" as Unit };
   return {
-    name: scout?.name ?? "",
     title: scout?.title ?? "",
-    description: scout?.description ?? "",
+    name: scout?.name ?? "",
+    nameTouched: scout !== null,
     instructions: scout?.instructions ?? "",
+    when,
+    ...interval,
+    event: only?.kind === "event" ? only : { kind: "event", changes: ["created"], itemKinds: ["alert"], cooldownSeconds: 60 },
+    enabled: scout?.enabled ?? true,
+    description: scout?.description ?? "",
     model: scout?.model ?? "claude-opus-5-5",
     effort: scout?.effort ?? "",
     maxTurns: String(scout?.maxTurns ?? 40),
@@ -53,14 +78,30 @@ function draftFrom(scout: Scout | null): Draft {
     timeoutMinutes: String(scout?.timeoutMinutes ?? 30),
     cwd: scout?.cwd ?? "",
     mcpServers: scout && Object.keys(scout.mcpServers).length ? JSON.stringify(scout.mcpServers, null, 2) : "",
-    triggers: scout?.triggers ?? [],
     webhooks: scout?.webhooks ?? [],
-    enabled: scout?.enabled ?? false,
   };
+}
+
+function triggersFrom(d: Draft): ScoutTrigger[] | undefined {
+  switch (d.when) {
+    case "keep":
+      return undefined;
+    case "manual":
+      return [];
+    case "interval":
+      return [{ kind: "interval", everyMinutes: Math.max(1, Math.round(Number(d.every) * UNITS[d.unit])) }];
+    case "event":
+      return [d.event];
+    case "webhook":
+      return [{ kind: "webhook" }];
+  }
 }
 
 /** Turn the draft into the API body. Throws a message the person can act on. */
 function toBody(d: Draft, editing: boolean): Record<string, unknown> {
+  if (!editing && !NAME_PATTERN.test(d.name.trim())) {
+    throw new Error("Set an ID under More options: lowercase letters, digits and -.");
+  }
   let mcpServers: unknown = {};
   if (d.mcpServers.trim()) {
     try {
@@ -83,7 +124,7 @@ function toBody(d: Draft, editing: boolean): Record<string, unknown> {
     timeoutMinutes: num(d.timeoutMinutes),
     cwd: d.cwd.trim() || empty,
     mcpServers,
-    triggers: d.triggers,
+    triggers: triggersFrom(d),
     webhooks: d.webhooks.map((w) => ({ ...w, secret: w.secret || undefined })),
     enabled: d.enabled,
   };
@@ -91,13 +132,7 @@ function toBody(d: Draft, editing: boolean): Record<string, unknown> {
   return body;
 }
 
-const list = (v: string) =>
-  v
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-
-function Field({ label, hint, children }: { label: string; hint?: string; children: (id: string) => ReactNode }) {
+function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: (id: string) => ReactNode }) {
   const id = useId();
   return (
     <div className="grid gap-1.5">
@@ -107,124 +142,6 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
     </div>
   );
 }
-
-function Toggle<T extends string>({
-  values,
-  selected,
-  onChange,
-}: {
-  values: readonly T[];
-  selected: T[] | undefined;
-  onChange: (next: T[]) => void;
-}) {
-  return (
-    <div className="flex flex-wrap gap-x-4 gap-y-2">
-      {values.map((v) => (
-        <label key={v} className="flex items-center gap-2 text-sm">
-          <Checkbox
-            checked={selected?.includes(v) ?? false}
-            onCheckedChange={(on) =>
-              onChange(on ? [...(selected ?? []), v] : (selected ?? []).filter((s) => s !== v))
-            }
-          />
-          {v}
-        </label>
-      ))}
-    </div>
-  );
-}
-
-function TriggerEditor({ trigger, onChange }: { trigger: ScoutTrigger; onChange: (t: ScoutTrigger) => void }) {
-  if (trigger.kind === "interval") {
-    return (
-      <Field label="Every (minutes)">
-        {(id) => (
-          <Input
-            id={id}
-            type="number"
-            min={1}
-            value={trigger.everyMinutes}
-            onChange={(e) => onChange({ ...trigger, everyMinutes: Number(e.target.value) })}
-            className="w-32"
-          />
-        )}
-      </Field>
-    );
-  }
-  if (trigger.kind === "webhook") {
-    return (
-      <p className="text-sm text-muted-foreground">
-        Runs on <code className="font-mono text-xs">POST /api/scouts/&lt;name&gt;/trigger</code> with the scout's
-        token. The scout sees the request body.
-      </p>
-    );
-  }
-  return (
-    <div className="grid gap-3">
-      <Field label="When an item is">
-        {() => <Toggle values={CHANGES} selected={trigger.changes} onChange={(changes) => onChange({ ...trigger, changes })} />}
-      </Field>
-      <Field label="Item kinds" hint="None checked: any kind.">
-        {() => (
-          <Toggle values={KINDS} selected={trigger.itemKinds} onChange={(itemKinds) => onChange({ ...trigger, itemKinds })} />
-        )}
-      </Field>
-      <Field label="Severities" hint="None checked: any severity.">
-        {() => (
-          <Toggle
-            values={SEVERITIES}
-            selected={trigger.severities}
-            onChange={(severities) => onChange({ ...trigger, severities })}
-          />
-        )}
-      </Field>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Sources" hint="Comma-separated. Empty: any.">
-          {(id) => (
-            <Input
-              id={id}
-              defaultValue={trigger.sources?.join(", ") ?? ""}
-              onBlur={(e) => onChange({ ...trigger, sources: list(e.target.value) })}
-            />
-          )}
-        </Field>
-        <Field label="Categories" hint="Comma-separated. Empty: any.">
-          {(id) => (
-            <Input
-              id={id}
-              defaultValue={trigger.categories?.join(", ") ?? ""}
-              onBlur={(e) => onChange({ ...trigger, categories: list(e.target.value) })}
-            />
-          )}
-        </Field>
-      </div>
-      <Field label="Cooldown (seconds)" hint="Matching changes in this time after a run starts are ignored.">
-        {(id) => (
-          <Input
-            id={id}
-            type="number"
-            min={0}
-            value={trigger.cooldownSeconds}
-            onChange={(e) => onChange({ ...trigger, cooldownSeconds: Number(e.target.value) })}
-            className="w-32"
-          />
-        )}
-      </Field>
-    </div>
-  );
-}
-
-function newTrigger(kind: ScoutTrigger["kind"]): ScoutTrigger {
-  if (kind === "interval") return { kind, everyMinutes: 60 };
-  if (kind === "event") return { kind, changes: ["created"], cooldownSeconds: 60 };
-  return { kind: "webhook" };
-}
-
-const TRIGGER_LABELS: Record<ScoutTrigger["kind"], string> = {
-  interval: "On a schedule",
-  event: "When a Vector item changes",
-  webhook: "On an incoming webhook",
-};
 
 /** Create a scout, or edit one when `scout` is set. */
 export function ScoutForm({
@@ -244,6 +161,8 @@ export function ScoutForm({
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((d) => ({ ...d, [key]: value }));
   const editing = scout !== null;
 
+  const setTitle = (title: string) => setDraft((d) => ({ ...d, title, name: d.nameTouched ? d.name : slug(title) }));
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -260,196 +179,199 @@ export function ScoutForm({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl">
         <form onSubmit={submit} className="grid gap-5">
           <DialogHeader>
             <DialogTitle>{editing ? `Edit ${scout.title}` : "New scout"}</DialogTitle>
-            <DialogDescription>
-              A scout runs Claude Code with no tool limits, keeps a notebook and a state, and reports through alerts,
-              decisions, updates, notifications and webhooks.
-            </DialogDescription>
           </DialogHeader>
 
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Title">
-              {(id) => <Input id={id} required value={draft.title} onChange={(e) => set("title", e.target.value)} />}
-            </Field>
-            <Field label="Name" hint={editing ? "The name does not change." : "Lowercase letters, digits and -."}>
-              {(id) => (
-                <Input
-                  id={id}
-                  required
-                  disabled={editing}
-                  pattern="[a-z0-9][a-z0-9\-]{0,62}"
-                  value={draft.name}
-                  onChange={(e) => set("name", e.target.value)}
-                  className="font-mono"
-                />
-              )}
-            </Field>
-          </div>
-          <Field label="Description">
-            {(id) => <Input id={id} value={draft.description} onChange={(e) => set("description", e.target.value)} />}
+          <Field label="Name">
+            {(id) => (
+              <Input id={id} required autoFocus placeholder="Release watch" value={draft.title} onChange={(e) => setTitle(e.target.value)} />
+            )}
           </Field>
-          <Field label="Instructions" hint="Markdown. What to watch, how to judge it, and when to report.">
+
+          <Field label="What should it do?" hint="Say what to watch, what counts as a problem, and when to tell you.">
             {(id) => (
               <Textarea
                 id={id}
                 required
-                rows={8}
+                rows={6}
+                placeholder="Check the latest vector release on GitHub. Raise an alert if CI fails on main."
                 value={draft.instructions}
                 onChange={(e) => set("instructions", e.target.value)}
-                className="font-mono text-xs"
               />
             )}
           </Field>
 
-          <section className="grid gap-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-medium">Triggers</h3>
-              <NativeSelect
-                size="sm"
-                value=""
-                aria-label="Add a trigger"
-                onChange={(e) => {
-                  if (e.target.value) set("triggers", [...draft.triggers, newTrigger(e.target.value as ScoutTrigger["kind"])]);
-                }}
-              >
-                <NativeSelectOption value="">Add a trigger…</NativeSelectOption>
-                {(Object.keys(TRIGGER_LABELS) as ScoutTrigger["kind"][]).map((k) => (
-                  <NativeSelectOption key={k} value={k}>
-                    {TRIGGER_LABELS[k]}
-                  </NativeSelectOption>
-                ))}
-              </NativeSelect>
-            </div>
-            {draft.triggers.length === 0 && (
-              <p className="text-sm text-muted-foreground">No triggers. The scout runs only when you start it.</p>
-            )}
-            {draft.triggers.map((t, i) => (
-              <div key={i} className="grid gap-3 rounded-2xl border p-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-medium">{TRIGGER_LABELS[t.kind]}</span>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label="Remove trigger"
-                    onClick={() => set("triggers", draft.triggers.filter((_, j) => j !== i))}
-                  >
-                    <Trash2 />
-                  </Button>
-                </div>
-                <TriggerEditor
-                  trigger={t}
-                  onChange={(next) => set("triggers", draft.triggers.map((x, j) => (j === i ? next : x)))}
-                />
-              </div>
-            ))}
-          </section>
-
-          <section className="grid gap-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-medium">Webhook targets</h3>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => set("webhooks", [...draft.webhooks, { name: "", url: "" }])}
-              >
-                <Plus />
-                Add target
-              </Button>
-            </div>
-            {draft.webhooks.map((w, i) => {
-              const update = (patch: Partial<ScoutWebhookTarget>) =>
-                set("webhooks", draft.webhooks.map((x, j) => (j === i ? { ...x, ...patch } : x)));
-              return (
-                <div key={i} className="grid grid-cols-[8rem_1fr_9rem_auto] items-center gap-2">
-                  <Input aria-label="Name" placeholder="name" required value={w.name} onChange={(e) => update({ name: e.target.value })} />
-                  <Input aria-label="URL" placeholder="https://…" type="url" required value={w.url} onChange={(e) => update({ url: e.target.value })} />
-                  <Input
-                    aria-label="Signing secret"
-                    placeholder="secret (optional)"
-                    value={w.secret ?? ""}
-                    onChange={(e) => update({ secret: e.target.value })}
-                  />
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label="Remove target"
-                    onClick={() => set("webhooks", draft.webhooks.filter((_, j) => j !== i))}
-                  >
-                    <Trash2 />
-                  </Button>
-                </div>
-              );
-            })}
-          </section>
-
-          <section className="grid gap-4 sm:grid-cols-3">
-            <Field label="Model">
-              {(id) => <Input id={id} value={draft.model} onChange={(e) => set("model", e.target.value)} className="font-mono" />}
-            </Field>
-            <Field label="Effort">
+          <div className="grid gap-3">
+            <Field label="When should it run?">
               {(id) => (
-                <NativeSelect id={id} value={draft.effort} onChange={(e) => set("effort", e.target.value)} className="w-full">
-                  <NativeSelectOption value="">Model default</NativeSelectOption>
-                  {EFFORTS.map((e) => (
-                    <NativeSelectOption key={e} value={e}>
-                      {e}
-                    </NativeSelectOption>
-                  ))}
+                <NativeSelect id={id} value={draft.when} onChange={(e) => set("when", e.target.value as When)} className="w-full">
+                  {draft.when === "keep" && scout && (
+                    <NativeSelectOption value="keep">Keep: {scout.triggers.map(triggerLabel).join(", ")}</NativeSelectOption>
+                  )}
+                  <NativeSelectOption value="interval">On a schedule</NativeSelectOption>
+                  <NativeSelectOption value="event">When something arrives in Vector</NativeSelectOption>
+                  <NativeSelectOption value="webhook">When a webhook calls it</NativeSelectOption>
+                  <NativeSelectOption value="manual">Only when I start it</NativeSelectOption>
                 </NativeSelect>
               )}
             </Field>
-            <Field label="Max turns">
-              {(id) => <Input id={id} type="number" min={1} value={draft.maxTurns} onChange={(e) => set("maxTurns", e.target.value)} />}
-            </Field>
-            <Field label="Budget per run (USD)" hint="Empty: no limit.">
-              {(id) => (
-                <Input id={id} type="number" min={0} step="0.01" value={draft.maxBudgetUsd} onChange={(e) => set("maxBudgetUsd", e.target.value)} />
-              )}
-            </Field>
-            <Field label="Timeout (minutes)">
-              {(id) => (
-                <Input id={id} type="number" min={1} value={draft.timeoutMinutes} onChange={(e) => set("timeoutMinutes", e.target.value)} />
-              )}
-            </Field>
-            <Field label="Working directory" hint="Empty: the scout's own folder.">
-              {(id) => <Input id={id} value={draft.cwd} onChange={(e) => set("cwd", e.target.value)} className="font-mono" />}
-            </Field>
-          </section>
-          <Field label="Extra MCP servers" hint='JSON in Claude Code format, such as {"github": {"type": "http", "url": "…"}}. Your user MCP servers load too.'>
-            {(id) => (
-              <Textarea
-                id={id}
-                rows={3}
-                value={draft.mcpServers}
-                onChange={(e) => set("mcpServers", e.target.value)}
-                className="font-mono text-xs"
-              />
+            {draft.when === "interval" && (
+              <div className="flex items-center gap-2 text-sm">
+                Every
+                <Input
+                  aria-label="Interval"
+                  type="number"
+                  min={1}
+                  required
+                  value={draft.every}
+                  onChange={(e) => set("every", e.target.value)}
+                  className="w-20"
+                />
+                <NativeSelect aria-label="Unit" value={draft.unit} onChange={(e) => set("unit", e.target.value as Unit)}>
+                  {(Object.keys(UNITS) as Unit[]).map((u) => (
+                    <NativeSelectOption key={u} value={u}>
+                      {u}
+                    </NativeSelectOption>
+                  ))}
+                </NativeSelect>
+              </div>
             )}
-          </Field>
+            {draft.when === "event" && (
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+                <span className="text-muted-foreground">New</span>
+                {KINDS.map((k) => (
+                  <label key={k} className="flex items-center gap-2">
+                    <Checkbox
+                      checked={draft.event.itemKinds?.includes(k) ?? false}
+                      onCheckedChange={(on) => {
+                        const kinds = draft.event.itemKinds ?? [];
+                        set("event", { ...draft.event, itemKinds: on ? [...kinds, k] : kinds.filter((x) => x !== k) });
+                      }}
+                    />
+                    {k}s
+                  </label>
+                ))}
+              </div>
+            )}
+            {draft.when === "webhook" && (
+              <p className="text-xs text-muted-foreground">The URL and token show on the scout's Settings tab after you save.</p>
+            )}
+          </div>
 
-          <label className="flex items-center gap-3 text-sm">
-            <Switch checked={draft.enabled} onCheckedChange={(on) => set("enabled", on)} />
-            On: triggers start runs
-          </label>
+          <details className="group rounded-2xl border px-4 py-3">
+            <summary className="flex cursor-pointer list-none items-center gap-1.5 text-sm font-medium">
+              <ChevronRight className="size-4 transition-transform group-open:rotate-90" />
+              More options
+            </summary>
+            <div className="mt-4 grid gap-4">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="ID" hint={editing ? "The ID does not change." : "Made from the name. Lowercase letters, digits and -."}>
+                  {(id) => (
+                    <Input
+                      id={id}
+                      disabled={editing}
+                      value={draft.name}
+                      onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value, nameTouched: true }))}
+                      className="font-mono"
+                    />
+                  )}
+                </Field>
+                <Field label="Description">
+                  {(id) => <Input id={id} value={draft.description} onChange={(e) => set("description", e.target.value)} />}
+                </Field>
+                <Field label="Model">
+                  {(id) => <Input id={id} value={draft.model} onChange={(e) => set("model", e.target.value)} className="font-mono" />}
+                </Field>
+                <Field label="Effort">
+                  {(id) => (
+                    <NativeSelect id={id} value={draft.effort} onChange={(e) => set("effort", e.target.value)} className="w-full">
+                      <NativeSelectOption value="">Model default</NativeSelectOption>
+                      {EFFORTS.map((e) => (
+                        <NativeSelectOption key={e} value={e}>
+                          {e}
+                        </NativeSelectOption>
+                      ))}
+                    </NativeSelect>
+                  )}
+                </Field>
+                <Field label="Budget per run (USD)" hint="Empty: no limit.">
+                  {(id) => (
+                    <Input id={id} type="number" min={0} step="0.01" value={draft.maxBudgetUsd} onChange={(e) => set("maxBudgetUsd", e.target.value)} />
+                  )}
+                </Field>
+                <Field label="Timeout (minutes)">
+                  {(id) => (
+                    <Input id={id} type="number" min={1} value={draft.timeoutMinutes} onChange={(e) => set("timeoutMinutes", e.target.value)} />
+                  )}
+                </Field>
+                <Field label="Max turns">
+                  {(id) => <Input id={id} type="number" min={1} value={draft.maxTurns} onChange={(e) => set("maxTurns", e.target.value)} />}
+                </Field>
+                <Field label="Working directory" hint="Empty: the scout's own folder.">
+                  {(id) => <Input id={id} value={draft.cwd} onChange={(e) => set("cwd", e.target.value)} className="font-mono" />}
+                </Field>
+              </div>
+
+              <div className="grid gap-2">
+                <div className="flex items-center justify-between">
+                  <Label>Webhook targets</Label>
+                  <Button type="button" variant="ghost" size="xs" onClick={() => set("webhooks", [...draft.webhooks, { name: "", url: "" }])}>
+                    <Plus />
+                    Add
+                  </Button>
+                </div>
+                {draft.webhooks.length === 0 && <p className="text-xs text-muted-foreground">URLs the scout can POST to.</p>}
+                {draft.webhooks.map((w, i) => {
+                  const update = (patch: Partial<ScoutWebhookTarget>) =>
+                    set("webhooks", draft.webhooks.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+                  return (
+                    <div key={i} className="grid grid-cols-[7rem_1fr_7rem_auto] items-center gap-2">
+                      <Input aria-label="Name" placeholder="name" required value={w.name} onChange={(e) => update({ name: e.target.value })} />
+                      <Input aria-label="URL" placeholder="https://…" type="url" required value={w.url} onChange={(e) => update({ url: e.target.value })} />
+                      <Input aria-label="Signing secret" placeholder="secret" value={w.secret ?? ""} onChange={(e) => update({ secret: e.target.value })} />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label="Remove target"
+                        onClick={() => set("webhooks", draft.webhooks.filter((_, j) => j !== i))}
+                      >
+                        <Trash2 />
+                      </Button>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <Field label="Extra MCP servers" hint="JSON in Claude Code format. Your user MCP servers load too.">
+                {(id) => (
+                  <Textarea id={id} rows={3} value={draft.mcpServers} onChange={(e) => set("mcpServers", e.target.value)} className="font-mono text-xs" />
+                )}
+              </Field>
+            </div>
+          </details>
 
           {error && (
             <Alert variant="destructive">
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           )}
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={saving}>
-              {saving ? "Saving…" : editing ? "Save" : "Create scout"}
-            </Button>
+          <DialogFooter className="items-center sm:justify-between">
+            <label className="flex items-center gap-2 text-sm">
+              <Switch checked={draft.enabled} onCheckedChange={(on) => set("enabled", on)} />
+              {draft.enabled ? "On" : "Off"}
+            </label>
+            <div className="flex gap-2">
+              <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={saving}>
+                {saving ? "Saving…" : editing ? "Save" : "Create scout"}
+              </Button>
+            </div>
           </DialogFooter>
         </form>
       </DialogContent>
