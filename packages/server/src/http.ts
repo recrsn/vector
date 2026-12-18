@@ -141,7 +141,7 @@ export function createVectorApp(options: VectorServerOptions) {
       throw new VectorError(`Invalid kind: ${String(kind)}`, "INVALID_KIND", 400);
     }
 
-    const scoutResponse = (await handleThreadApi(options.scouts, req, url)) ?? (await handleScoutApi(options.scouts, req, url));
+    const scoutResponse = (await handleThreadApi(options.scouts, req, url)) ?? (await handleScoutApi(options.scouts, store, req, url));
     if (scoutResponse) return scoutResponse;
 
     const waitMatch = path.match(/^\/api\/items\/([^/]+)\/wait$/);

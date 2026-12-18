@@ -28,6 +28,8 @@ const scout: Scout = {
   lastRunId: null,
   lastRunStatus: null,
   lastRunAt: null,
+  lastRunSummary: null,
+  alerts: { firing: 0, acknowledged: 0, severity: null, title: null },
   nextRunAt: null,
   createdAt: "",
   updatedAt: "",

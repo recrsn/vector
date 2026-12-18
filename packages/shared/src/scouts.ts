@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ItemKindSchema, MetadataSchema, SeveritySchema } from "./schemas.ts";
+import { type AlertTimelineEntry, ItemKindSchema, MetadataSchema, type Severity, SeveritySchema, type VectorItem } from "./schemas.ts";
 
 /**
  * Scouts: monitoring agents that run on the Claude Agent SDK. Each scout has
@@ -142,10 +142,22 @@ export interface Scout {
   lastRunId: string | null;
   lastRunStatus: ScoutRunStatus | null;
   lastRunAt: string | null;
+  /** The first line of the last finished run's summary. */
+  lastRunSummary: string | null;
+  /** Alerts this scout raised that are firing or acknowledged. */
+  alerts: ScoutAlerts;
   /** Next interval run. Null without an interval trigger or while off. */
   nextRunAt: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface ScoutAlerts {
+  firing: number;
+  acknowledged: number;
+  /** The most urgent of them, and the title of the most recent at that severity. */
+  severity: Severity | null;
+  title: string | null;
 }
 
 export interface ScoutRunTrigger {
@@ -198,8 +210,17 @@ export interface ScoutNotebookRevision {
   createdAt: string;
 }
 
+/** One thing that happened to a scout. Newest first in a timeline. */
+export type ScoutTimelineEvent =
+  | { type: "run"; at: string; run: ScoutRun }
+  | { type: "notebook"; at: string; revision: number; runId: string | null; note: string | null }
+  /** One entry of an alert's timeline: it fired, changed, or was resolved or acknowledged. */
+  | { type: "alert"; at: string; item: VectorItem; entry: AlertTimelineEntry }
+  | { type: "update" | "decision"; at: string; item: VectorItem };
+
 export interface ScoutDetail extends Scout {
   runs: ScoutRun[];
+  timeline: ScoutTimelineEvent[];
   revisions: Omit<ScoutNotebookRevision, "bodyMd">[];
 }
 

@@ -1321,7 +1321,7 @@ export class VectorMcpServer {
 
       case "get_scout": {
         const { scout: ref } = z.object({ scout: z.string().min(1) }).parse(args);
-        const scout = await scoutDetail(this.options.scouts, ref);
+        const scout = await scoutDetail(this.options.scouts, this.store, ref);
         return { content: [{ type: "text", text: JSON.stringify({ scout }, null, 2) }], structuredContent: { scout } };
       }
 

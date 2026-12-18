@@ -1,20 +1,24 @@
-import type {
-  Scout,
-  ScoutInput,
-  ScoutLogEntry,
-  ScoutNotebookRevision,
-  ScoutPatch,
-  ScoutRun,
-  ScoutRunDetail,
-  ScoutRunOutputs,
-  ScoutRunStatus,
-  ScoutRunTrigger,
-  ScoutStatus,
-  ScoutTriggerKind,
+import {
+  type Scout,
+  type ScoutInput,
+  type ScoutLogEntry,
+  type ScoutNotebookRevision,
+  type ScoutPatch,
+  type ScoutRun,
+  type ScoutRunDetail,
+  type ScoutRunOutputs,
+  type ScoutRunStatus,
+  type ScoutRunTrigger,
+  type ScoutStatus,
+  type ScoutTriggerKind,
+  type Severity,
+  scoutSource,
 } from "@vector/shared";
 import type { Kysely } from "kysely";
 import type { Database, ScoutNotebookRevisionRow, ScoutRow, ScoutRunRow } from "../db/types.ts";
 import { VectorError } from "../store.ts";
+
+const SEVERITY_RANK: Record<Severity, number> = { P0: 0, P1: 1, P2: 2, info: 3 };
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -82,12 +86,20 @@ export class ScoutStore {
       .executeTakeFirst();
     const lastFinished = await this.db
       .selectFrom("scout_runs")
-      .select(["id", "status", "finished_at"])
+      .select(["id", "status", "finished_at", "result_text", "error"])
       .where("scout_id", "=", row.id)
       .where("status", "not in", ACTIVE_RUN_STATUSES)
       .orderBy("finished_at", "desc")
       .limit(1)
       .executeTakeFirst();
+    const open = await this.db
+      .selectFrom("alerts")
+      .select(["status", "severity", "title", "updated_at"])
+      .where("source", "=", scoutSource(row.name))
+      .where("status", "in", ["firing", "acknowledged"])
+      .execute();
+    const top = open.sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] || b.updated_at.localeCompare(a.updated_at))[0];
+    const summary = (lastFinished?.error ?? lastFinished?.result_text ?? "").trim().split("\n")[0]!.slice(0, 200).replace(/:$/, "");
     let status: ScoutStatus = "idle";
     if (last?.status === "running") status = "running";
     else if (last?.status === "queued") status = "queued";
@@ -115,6 +127,13 @@ export class ScoutStore {
       lastRunId: lastFinished?.id ?? null,
       lastRunStatus: (lastFinished?.status as ScoutRunStatus | undefined) ?? null,
       lastRunAt: lastFinished?.finished_at ?? null,
+      lastRunSummary: summary || null,
+      alerts: {
+        firing: open.filter((a) => a.status === "firing").length,
+        acknowledged: open.filter((a) => a.status === "acknowledged").length,
+        severity: top?.severity ?? null,
+        title: top?.title ?? null,
+      },
       nextRunAt: row.next_run_at,
       createdAt: row.created_at,
       updatedAt: row.updated_at,

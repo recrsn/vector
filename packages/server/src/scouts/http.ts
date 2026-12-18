@@ -6,7 +6,8 @@ import {
   type ScoutDetail,
 } from "@vector/shared";
 import { z } from "zod";
-import { VectorError } from "../store.ts";
+import { VectorError, type VectorStore } from "../store.ts";
+import { scoutTimeline } from "./timeline.ts";
 import type { ScoutManager } from "./manager.ts";
 import type { SetupManager } from "./setup.ts";
 import type { ScoutStore } from "./store.ts";
@@ -19,13 +20,14 @@ export interface ScoutServices {
   setup: SetupManager;
 }
 
-export async function scoutDetail(services: ScoutServices, idOrName: string): Promise<ScoutDetail> {
+export async function scoutDetail(services: ScoutServices, vector: VectorStore, idOrName: string): Promise<ScoutDetail> {
   const scout = await services.store.getScout(idOrName);
-  const [runs, revisions] = await Promise.all([
+  const [runs, revisions, timeline] = await Promise.all([
     services.store.listRuns(scout.id, 30),
     services.store.listRevisions(scout.id, 30),
+    scoutTimeline(vector, services.store, scout, 60),
   ]);
-  return { ...scout, runs, revisions };
+  return { ...scout, runs, revisions, timeline };
 }
 
 /** Read the inbound webhook body as JSON, or as text when it is not JSON. */
@@ -42,6 +44,7 @@ async function readTriggerBody(req: Request): Promise<unknown> {
 /** Handles /api/scouts routes. Returns null for any other path. */
 export async function handleScoutApi(
   services: ScoutServices,
+  vector: VectorStore,
   req: Request,
   url: URL,
 ): Promise<Response | null> {
@@ -65,7 +68,7 @@ export async function handleScoutApi(
   const rest = m[2] ?? "";
 
   if (rest === "") {
-    if (req.method === "GET") return Response.json({ scout: await scoutDetail(services, id) });
+    if (req.method === "GET") return Response.json({ scout: await scoutDetail(services, vector, id) });
     if (req.method === "PATCH") {
       const patch = ScoutPatchSchema.parse(await req.json());
       const scout = await store.updateScout(id, patch);

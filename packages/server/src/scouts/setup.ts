@@ -6,12 +6,12 @@ import {
   type Scout,
   ScoutInputSchema,
   ScoutPatchSchema,
-  scoutSource,
   type ScoutSetupContext,
   type ScoutThread,
 } from "@vector/shared";
 import type { SetupHost, SetupStreamEvent, SetupTurnOutcome, SetupTurnParams } from "@vector/scouts";
 import { describeSetupContext, gatherSetupContext } from "./context.ts";
+import { scoutTimeline } from "./timeline.ts";
 import { VectorError, type VectorStore } from "../store.ts";
 import type { ScoutManager } from "./manager.ts";
 import type { ScoutStore } from "./store.ts";
@@ -224,59 +224,40 @@ export class SetupManager {
       },
       timeline: async (limit) => {
         const scout = await need();
-        const [runs, revisions, items] = await Promise.all([
-          scouts.listRuns(scout.id, limit),
-          scouts.listRevisions(scout.id, limit),
-          store.listItems({ source: scoutSource(scout.name), limit }),
-        ]);
-        const details = await Promise.all(items.map((i) => (i.kind === "alert" ? store.getItem({ itemId: i.id }) : null)));
         const clip = (text: string | null, max = 600) => (text && text.length > max ? `${text.slice(0, max)}…` : text);
-        const events: { at: string; [key: string]: unknown }[] = [
-          ...runs.map((r) => ({
-            at: r.queuedAt,
-            type: "run",
-            runId: r.id,
-            trigger: r.trigger.kind,
-            status: r.status,
-            costUsd: r.costUsd,
-            summary: clip(r.resultText),
-            error: clip(r.error),
-            itemIds: r.outputs.itemIds,
-            notebookRevisions: r.outputs.notebookRevisions,
-          })),
-          ...revisions.map((r) => ({
-            at: r.createdAt,
-            type: "notebook",
-            revision: r.revision,
-            by: r.runId ? `run ${r.runId}` : "a person or the setup agent",
-            note: r.note,
-          })),
-          ...items.map((i, n) => ({
-            at: i.createdAt,
-            type: i.kind,
-            itemId: i.id,
-            title: i.title,
-            summary: i.summary,
-            severity: i.severity,
-            status: i.status,
-            updatedAt: i.updatedAt,
-            ...(details[n]?.timeline
-              ? {
-                  timeline: details[n].timeline.slice(-10).map((t) => ({
-                    at: t.lastAt,
-                    kind: t.kind,
-                    state: t.state,
-                    status: t.status,
-                    severity: t.severity,
-                    summary: t.summary,
-                    repeats: t.repeats,
-                  })),
-                }
-              : {}),
-          })),
-        ];
-        events.sort((a, b) => b.at.localeCompare(a.at));
-        return { state: scout.state, events: events.slice(0, limit) };
+        const events = (await scoutTimeline(store, scouts, scout, limit)).map((e) => {
+          switch (e.type) {
+            case "run":
+              return {
+                at: e.at,
+                type: "run",
+                runId: e.run.id,
+                trigger: e.run.trigger.kind,
+                status: e.run.status,
+                costUsd: e.run.costUsd,
+                summary: clip(e.run.resultText),
+                error: clip(e.run.error),
+                itemIds: e.run.outputs.itemIds,
+              };
+            case "notebook":
+              return { at: e.at, type: "notebook", revision: e.revision, by: e.runId ? `run ${e.runId}` : "a person or the setup agent", note: e.note };
+            case "alert":
+              return {
+                at: e.at,
+                type: "alert",
+                itemId: e.item.id,
+                title: e.entry.title ?? e.item.title,
+                summary: e.entry.summary,
+                severity: e.entry.severity,
+                state: e.entry.state,
+                status: e.entry.status,
+                repeats: e.entry.repeats,
+              };
+            default:
+              return { at: e.at, type: e.type, itemId: e.item.id, title: e.item.title, summary: e.item.summary, status: e.item.status };
+          }
+        });
+        return { state: scout.state, events };
       },
       ask: async (question, options, multiSelect) => {
         await threads.appendMessage(threadId, "question", question, { options, multiSelect });

@@ -14,7 +14,6 @@ import {
   TraceLine,
   TraceTitle,
 } from "@vector/ui/components/ui/trace";
-import { clockTime } from "@vector/ui/lib/format.ts";
 import { cn } from "cn";
 import { ArrowUp, Check, CircleAlert, CircleCheck, Square, Wrench } from "lucide-react";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";

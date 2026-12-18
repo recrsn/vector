@@ -196,16 +196,19 @@ describe("setup threads", () => {
     await manager.idle();
     await Bun.sleep(5); // Keep the alert's time after the run's.
     await store.recordAlert(RecordAlertInputSchema.parse({ title: "Disk 96% used", summary: "Free space is low.", severity: "P0", source: "scout:disk", dedupeKey: "scout:disk:disk" }));
+    await Bun.sleep(5);
     await store.recordAlert(RecordAlertInputSchema.parse({ title: "Disk 70% used", summary: "Free space is back.", severity: "P0", state: "resolved", source: "scout:disk", dedupeKey: "scout:disk:disk" }));
     await store.recordAlert(RecordAlertInputSchema.parse({ title: "Other", summary: "Not this scout.", source: "elsewhere", dedupeKey: "other" }));
     await setup.send(thread.id, "Why did it alert?");
     await setup.idle();
-    const t = timeline as { state: unknown; events: { type: string; at: string; status?: string; timeline?: { state: string | null }[] }[] };
+    const t = timeline as { state: unknown; events: { type: string; at: string; state?: string | null }[] };
     expect(t.state).toEqual({ last: 82 });
-    expect(t.events.map((e) => e.type).sort()).toEqual(["alert", "notebook", "run"]);
-    expect(t.events[0]!.type).toBe("alert");
-    const alert = t.events[0]!;
-    expect(alert.timeline?.map((e) => e.state)).toEqual(["firing", "resolved"]);
+    expect(t.events.map((e) => e.type).sort()).toEqual(["alert", "alert", "notebook", "run"]);
+    // One event per alert timeline entry: the resolve, then the fire.
+    expect(t.events.slice(0, 2).map((e) => [e.type, e.state])).toEqual([
+      ["alert", "resolved"],
+      ["alert", "firing"],
+    ]);
     expect(t.events.map((e) => e.at)).toEqual([...t.events.map((e) => e.at)].sort().reverse());
   });
 });
