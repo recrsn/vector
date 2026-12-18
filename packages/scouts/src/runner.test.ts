@@ -175,3 +175,14 @@ describe("notebook and state helpers", () => {
     expect(mergeState({ a: 1, b: 2 }, { b: null, c: 3 })).toEqual({ a: 1, c: 3 });
   });
 });
+
+describe("toolLine", () => {
+  test("says what a tool did in plain words", async () => {
+    const { toolLine } = await import("./setup.ts");
+    expect(toolLine("Bash", { command: "gh run list" })).toBe("Ran gh run list");
+    expect(toolLine("Bash", { command: "df -k", description: "Check disk" })).toBe("Check disk");
+    expect(toolLine("mcp__scout_setup__get_run", {}, "now")).toBe("Waiting for the test run");
+    expect(toolLine("mcp__scout_setup__save_scout", { name: "x" })).toBe("Saved the scout");
+    expect(toolLine("mcp__github__list_pull_requests", {})).toBe("github: list pull requests");
+  });
+});

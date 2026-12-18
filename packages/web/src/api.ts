@@ -7,6 +7,7 @@ import type {
   ScoutNotebookRevision,
   ScoutRun,
   ScoutRunDetail,
+  ScoutSetupContext,
   ScoutThread,
   VectorItem,
 } from "@vector/shared";
@@ -182,4 +183,8 @@ export async function sendScoutThreadMessage(id: string, message: string): Promi
 
 export async function stopScoutThread(id: string): Promise<void> {
   await send("POST", `/api/scout-threads/${encodeURIComponent(id)}/cancel`, {}, "Could not stop the agent.");
+}
+
+export async function fetchSetupContext(): Promise<ScoutSetupContext> {
+  return (await send<{ context: ScoutSetupContext }>("GET", "/api/scout-threads/context", undefined, "Could not look at this machine.")).context;
 }

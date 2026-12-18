@@ -181,6 +181,7 @@ export interface ScoutThreadMessagesTable {
   seq: number;
   role: string;
   text: string;
+  data_json: string | null;
   created_at: string;
 }
 

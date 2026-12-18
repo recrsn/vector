@@ -5,7 +5,8 @@ import { Layout } from "./App.tsx";
 import { AlertsRoute } from "./routes/AlertsRoute.tsx";
 import { InboxRoute } from "./routes/InboxRoute.tsx";
 import { HistoryRoute, UpdatesRoute } from "./routes/OtherRoutes.tsx";
-import { ScoutFormRoute } from "./routes/ScoutFormRoute.tsx";
+import { ScoutSettingsRoute } from "./routes/ScoutSettingsRoute.tsx";
+import { ScoutStudioRoute } from "./routes/ScoutStudioRoute.tsx";
 import { ScoutsRoute } from "./routes/ScoutsRoute.tsx";
 import "./styles.css";
 
@@ -20,9 +21,10 @@ const router = createBrowserRouter([
       { path: "updates", element: <UpdatesRoute /> },
       { path: "updates/:itemId", element: <UpdatesRoute /> },
       { path: "scouts", element: <ScoutsRoute /> },
-      { path: "scouts/new", element: <ScoutFormRoute /> },
+      { path: "scouts/new", element: <ScoutStudioRoute /> },
       { path: "scouts/:name", element: <ScoutsRoute /> },
-      { path: "scouts/:name/edit", element: <ScoutFormRoute /> },
+      { path: "scouts/:name/setup", element: <ScoutStudioRoute /> },
+      { path: "scouts/:name/settings", element: <ScoutSettingsRoute /> },
       { path: "history", element: <HistoryRoute /> },
       { path: "*", element: <Navigate to="/" replace /> },
     ],

@@ -148,6 +148,10 @@ export async function handleThreadApi(services: ScoutServices, req: Request, url
   if (path !== "/api/scout-threads" && !path.startsWith("/api/scout-threads/")) return null;
   const { store, threads, setup } = services;
 
+  if (path === "/api/scout-threads/context" && req.method === "GET") {
+    return Response.json({ context: await setup.context() });
+  }
+
   if (path === "/api/scout-threads") {
     // ?scout=<id or name>: that scout's latest thread, or null.
     if (req.method === "GET") {

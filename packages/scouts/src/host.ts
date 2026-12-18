@@ -64,7 +64,13 @@ export interface SetupHost {
   getItem(itemId: string): Promise<unknown>;
   /** Add a line to the thread the person sees. */
   message(role: "agent" | "tool" | "error", text: string): Promise<void>;
+  /** Show the person a question with options to click. */
+  ask(question: string, options: { label: string; description?: string }[], multiSelect: boolean): Promise<void>;
+  /** Live progress that is not stored: reply text as it streams, or the tool in use. */
+  stream(event: SetupStreamEvent): void;
 }
+
+export type SetupStreamEvent = { kind: "text"; text: string } | { kind: "tool"; name: string } | { kind: "reset" };
 
 export interface SetupTurnParams {
   threadId: string;
@@ -78,6 +84,8 @@ export interface SetupTurnParams {
   model: string;
   /** The scout's name when it exists; the first turn mentions it. */
   scoutName: string | null;
+  /** What Vector found on the machine, for the first turn. */
+  context: string | null;
   signal: AbortSignal;
 }
 

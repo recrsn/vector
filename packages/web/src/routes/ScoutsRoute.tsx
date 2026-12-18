@@ -1,6 +1,6 @@
 import type { Scout, ScoutDetail } from "@vector/shared";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { Navigate, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 import {
   cancelScoutRun,
@@ -95,7 +95,7 @@ export function ScoutsRoute() {
           await runScoutNow(scout.id);
           refresh();
         }),
-      edit: (scout) => navigate(`/scouts/${scout.name}/edit`),
+      edit: (scout) => navigate(`/scouts/${scout.name}/setup`),
       remove: (scout) =>
         attempt(`${scout.title} is deleted.`, async () => {
           await deleteScout(scout.id);
@@ -123,6 +123,8 @@ export function ScoutsRoute() {
   );
 
   if (scouts === null) return null;
+  // With no scouts, the place to be is making the first one.
+  if (scouts.length === 0) return <Navigate to="/scouts/new" replace />;
   const focus = detail && detail.name === name ? detail : null;
   return (
     <ScoutsView

@@ -467,6 +467,12 @@ const migration006OptionalScoutLimits: Migration = {
   },
 };
 
+const migration007ThreadMessageData: Migration = {
+  async up(db: Kysely<unknown>) {
+    await sql.raw(`ALTER TABLE scout_thread_messages ADD COLUMN data_json TEXT`).execute(db);
+  },
+};
+
 export const vectorMigrationProvider: MigrationProvider = {
   async getMigrations() {
     return {
@@ -476,6 +482,7 @@ export const vectorMigrationProvider: MigrationProvider = {
       "004_scouts": migration004Scouts,
       "005_scout_threads": migration005ScoutThreads,
       "006_optional_scout_limits": migration006OptionalScoutLimits,
+      "007_thread_message_data": migration007ThreadMessageData,
     };
   },
 };

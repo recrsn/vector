@@ -1,4 +1,4 @@
-import type { ScoutThread, ScoutThreadMessage, ScoutThreadRole } from "@vector/shared";
+import type { ScoutThread, ScoutThreadMessage, ScoutThreadMessageData, ScoutThreadRole } from "@vector/shared";
 import { type Kysely, sql } from "kysely";
 import type { Database, ScoutThreadRow } from "../db/types.ts";
 import { VectorError } from "../store.ts";
@@ -51,7 +51,13 @@ export class ScoutThreadStore {
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       messages: messages.map(
-        (m): ScoutThreadMessage => ({ seq: m.seq, role: m.role as ScoutThreadRole, text: m.text, createdAt: m.created_at }),
+        (m): ScoutThreadMessage => ({
+          seq: m.seq,
+          role: m.role as ScoutThreadRole,
+          text: m.text,
+          data: m.data_json ? (JSON.parse(m.data_json) as ScoutThreadMessageData) : null,
+          createdAt: m.created_at,
+        }),
       ),
     };
   }
@@ -91,7 +97,7 @@ export class ScoutThreadStore {
       .execute();
   }
 
-  async appendMessage(id: string, role: ScoutThreadRole, text: string): Promise<void> {
+  async appendMessage(id: string, role: ScoutThreadRole, text: string, data?: ScoutThreadMessageData): Promise<void> {
     const now = nowIso();
     await this.db.transaction().execute(async (tx) => {
       const last = await tx
@@ -100,7 +106,7 @@ export class ScoutThreadStore {
         .where("thread_id", "=", id)
         .executeTakeFirst();
       const seq = (last?.seq ?? 0) + 1;
-      await tx.insertInto("scout_thread_messages").values({ thread_id: id, seq, role, text, created_at: now }).execute();
+      await tx.insertInto("scout_thread_messages").values({ thread_id: id, seq, role, text, data_json: data ? JSON.stringify(data) : null, created_at: now }).execute();
       await tx.updateTable("scout_threads").set({ updated_at: now }).where("id", "=", id).execute();
     });
   }

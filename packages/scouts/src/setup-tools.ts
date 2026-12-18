@@ -41,6 +41,23 @@ export function createSetupTools(host: SetupHost) {
         { annotations: READ_ONLY },
       ),
       tool(
+        "ask",
+        "Ask the person one question with 2 to 5 options they can click. Use it whenever the answer is a choice, such as which repo, how often, or which severity. They can also type their own answer. After you call it, end your turn: the answer arrives as their next message.",
+        {
+          question: z.string().describe("One short question."),
+          options: z
+            .array(z.object({ label: z.string().describe("A few words."), description: z.string().optional().describe("One short sentence.") }))
+            .min(2)
+            .max(5),
+          multiSelect: z.boolean().default(false).describe("True when more than one option may apply."),
+        },
+        guard(async ({ question, options, multiSelect }) => {
+          await host.ask(question, options, multiSelect);
+          return "The person sees the question. End your turn now and wait for their answer.";
+        }),
+        { annotations: READ_ONLY },
+      ),
+      tool(
         "save_scout",
         `Create the scout, or change it. Send only the fields to change. The first call creates it and needs name, title and instructions.
 Fields:

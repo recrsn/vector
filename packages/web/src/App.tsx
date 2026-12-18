@@ -1,4 +1,5 @@
 import type { VectorItem } from "@vector/shared";
+import { THREAD_STREAM_EVENT } from "./lib/thread-stream.ts";
 import type { ItemAction } from "@vector/ui/lib/actions.ts";
 import { byUrgency, itemPath, needsYou, onHold } from "@vector/ui/lib/items.ts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -133,6 +134,10 @@ export function Layout() {
     es.addEventListener("scout.changed", onScout);
     es.addEventListener("scout.deleted", onScout);
     es.addEventListener("thread.changed", () => setThreadReloads((n) => n + 1));
+    // Streaming text is frequent; only the open setup thread listens for it.
+    es.addEventListener("thread.stream", (event) => {
+      window.dispatchEvent(new CustomEvent(THREAD_STREAM_EVENT, { detail: JSON.parse((event as MessageEvent<string>).data) }));
+    });
     es.addEventListener("item.updated", (event) => {
       onChange();
       try {

@@ -6,9 +6,11 @@ import {
   type Scout,
   ScoutInputSchema,
   ScoutPatchSchema,
+  type ScoutSetupContext,
   type ScoutThread,
 } from "@vector/shared";
-import type { SetupHost, SetupTurnOutcome, SetupTurnParams } from "@vector/scouts";
+import type { SetupHost, SetupStreamEvent, SetupTurnOutcome, SetupTurnParams } from "@vector/scouts";
+import { describeSetupContext, gatherSetupContext } from "./context.ts";
 import { VectorError, type VectorStore } from "../store.ts";
 import type { ScoutManager } from "./manager.ts";
 import type { ScoutStore } from "./store.ts";
@@ -17,16 +19,17 @@ import type { ScoutThreadStore } from "./threads.ts";
 /** Runs one setup turn. Production passes `runSetupTurn` from @vector/scouts. */
 export type SetupRunner = (params: Omit<SetupTurnParams, "query">) => Promise<SetupTurnOutcome>;
 
-export interface ThreadChange {
-  type: "thread.changed";
-  threadId: string;
-  scoutId: string | null;
-}
+export type ThreadChange =
+  | { type: "thread.changed"; threadId: string; scoutId: string | null }
+  /** Live progress of a turn. Not stored; the finished message is. */
+  | { type: "thread.stream"; threadId: string; event: SetupStreamEvent };
 
 export interface SetupManagerOptions {
   resolveClaude: () => string | null;
   /** Each thread works in `<workDir>/_setup/<threadId>`. */
   workDir: string;
+  /** Finds what a scout could watch. Defaults to looking at this machine. */
+  gatherContext?: () => Promise<ScoutSetupContext>;
 }
 
 const FINISHED = new Set(["succeeded", "failed", "cancelled", "interrupted"]);
@@ -39,6 +42,7 @@ export class SetupManager {
   private readonly active = new Map<string, { controller: AbortController; done: Promise<void> }>();
   private readonly listeners = new Set<(change: ThreadChange) => void>();
   private closed = false;
+  private contextCache: { at: number; value: Promise<ScoutSetupContext> } | null = null;
 
   constructor(
     private readonly store: VectorStore,
@@ -67,6 +71,14 @@ export class SetupManager {
   private async emit(threadId: string): Promise<void> {
     const thread = await this.threads.getThread(threadId);
     for (const listener of this.listeners) listener({ type: "thread.changed", threadId, scoutId: thread.scoutId });
+  }
+
+  /** What a scout could watch on this machine. Cached for a minute. */
+  context(): Promise<ScoutSetupContext> {
+    if (!this.contextCache || Date.now() - this.contextCache.at > 60_000) {
+      this.contextCache = { at: Date.now(), value: (this.options.gatherContext ?? (() => gatherSetupContext(this.store)))() };
+    }
+    return this.contextCache.value;
   }
 
   /** Add the person's message and start a turn. Throws 409 while a turn runs. */
@@ -126,6 +138,7 @@ export class SetupManager {
         cwd,
         model: scout?.model ?? DEFAULT_SCOUT_MODEL,
         scoutName: scout?.name ?? null,
+        context: resume ? null : describeSetupContext(await this.context()),
         signal: controller.signal,
       });
       // The session exists once a turn ran, even a failed one; resume it next.
@@ -183,7 +196,11 @@ export class SetupManager {
       startRun: async () => {
         const scout = await need();
         const res = await manager.dispatch(scout.id, { kind: "manual", detail: { by: "setup", threadId } });
-        if (res.run) return { runId: res.run.id, status: res.run.status };
+        if (res.run) {
+          await threads.appendMessage(threadId, "run", "Test run", { runId: res.run.id });
+          await this.emit(threadId);
+          return { runId: res.run.id, status: res.run.status };
+        }
         return { runId: null, note: res.skipped ?? "A run is already going; it runs again after it. Read it with get_scout." };
       },
       getRun: async (runId, waitSeconds) => {
@@ -203,6 +220,13 @@ export class SetupManager {
         const item = await store.getItem({ itemId });
         if (!item) throw new Error(`Item not found: ${itemId}`);
         return item;
+      },
+      ask: async (question, options, multiSelect) => {
+        await threads.appendMessage(threadId, "question", question, { options, multiSelect });
+        await this.emit(threadId);
+      },
+      stream: (event) => {
+        for (const listener of this.listeners) listener({ type: "thread.stream", threadId, event });
       },
       message: async (role, text) => {
         await threads.appendMessage(threadId, role, text);

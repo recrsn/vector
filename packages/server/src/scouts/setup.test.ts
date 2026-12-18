@@ -28,7 +28,11 @@ describe("setup threads", () => {
     threads = new ScoutThreadStore(ctx.db);
     calls = [];
     behavior = async () => OK;
-    const opts = { resolveClaude: () => "/usr/local/bin/claude", workDir: "/tmp/vector-setup-tests" };
+    const opts = {
+      resolveClaude: () => "/usr/local/bin/claude",
+      workDir: "/tmp/vector-setup-tests",
+      gatherContext: async () => ({ tools: [{ name: "gh", detail: "signed in" }], mcpServers: [], sources: [] }),
+    };
     manager = new ScoutManager(store, scouts, async () => ({ status: "succeeded", numTurns: 1, costUsd: 0, resultText: "ok", error: null }), {
       ...opts,
       tickMs: 60_000,
@@ -66,6 +70,8 @@ describe("setup threads", () => {
     await post(`/api/scout-threads/${thread.id}/messages`, { message: "Every hour" });
     await setup.idle();
     expect(calls.map((c) => c.resume)).toEqual([false, true]);
+    expect(calls[0]!.context).toContain("gh (signed in)");
+    expect(calls[1]!.context).toBeNull();
     expect(calls[0]!.threadId).toBe(thread.id);
     const saved = await threads.getThread(thread.id);
     expect(saved.status).toBe("idle");
@@ -78,6 +84,7 @@ describe("setup threads", () => {
     behavior = () => new Promise((resolve) => (finish = () => resolve(OK)));
     const thread = await threads.createThread(null);
     await setup.send(thread.id, "one");
+    while (!finish) await Bun.sleep(5);
     const res = await post(`/api/scout-threads/${thread.id}/messages`, { message: "two" });
     expect(res.status).toBe(409);
     finish();
@@ -141,5 +148,30 @@ describe("setup threads", () => {
     const after = await threads.getThread(thread.id);
     expect(after.status).toBe("idle");
     expect(after.messages.at(-1)?.role).toBe("error");
+  });
+
+  test("questions and test runs become structured lines; stream events pass through", async () => {
+    const streamed: unknown[] = [];
+    setup.onChange((c) => {
+      if (c.type === "thread.stream") streamed.push(c.event);
+    });
+    behavior = async ({ host }) => {
+      host.stream({ kind: "text", text: "Look" });
+      await host.saveScout({ name: "ci", title: "CI", instructions: "Watch CI." });
+      await host.ask("Which branch?", [{ label: "main" }, { label: "release", description: "Release branches" }], false);
+      await host.startRun();
+      return OK;
+    };
+    const thread = await threads.createThread(null);
+    await setup.send(thread.id, "Watch CI");
+    await setup.idle();
+    await manager.idle();
+    const after = await threads.getThread(thread.id);
+    const question = after.messages.find((m) => m.role === "question")!;
+    expect(question.text).toBe("Which branch?");
+    expect(question.data?.options?.map((o) => o.label)).toEqual(["main", "release"]);
+    const run = after.messages.find((m) => m.role === "run")!;
+    expect((await scouts.getRun(run.data!.runId!)).status).toBe("succeeded");
+    expect(streamed).toEqual([{ kind: "text", text: "Look" }]);
   });
 });

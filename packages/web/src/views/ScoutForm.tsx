@@ -15,7 +15,6 @@ const KINDS: ItemKind[] = ["alert", "decision", "update"];
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 const UNITS = { minutes: 1, hours: 60, days: 1440 } as const;
 type Unit = keyof typeof UNITS;
-const NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
 type EventTrigger = Extract<ScoutTrigger, { kind: "event" }>;
 /** One way to run. "keep" leaves a scout's several triggers as they are. */
@@ -23,8 +22,6 @@ type When = "manual" | "interval" | "event" | "webhook" | "keep";
 
 interface Draft {
   title: string;
-  name: string;
-  nameTouched: boolean;
   instructions: string;
   when: When;
   every: string;
@@ -42,42 +39,33 @@ interface Draft {
   webhooks: ScoutWebhookTarget[];
 }
 
-const slug = (title: string) =>
-  title
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 63);
-
 function splitInterval(minutes: number): { every: string; unit: Unit } {
   if (minutes % 1440 === 0) return { every: String(minutes / 1440), unit: "days" };
   if (minutes % 60 === 0) return { every: String(minutes / 60), unit: "hours" };
   return { every: String(minutes), unit: "minutes" };
 }
 
-function draftFrom(scout: Scout | null): Draft {
-  const triggers = scout?.triggers ?? [];
+function draftFrom(scout: Scout): Draft {
+  const triggers = scout.triggers;
   const only = triggers.length === 1 ? triggers[0] : undefined;
-  const when: When = !scout ? "interval" : triggers.length === 0 ? "manual" : only ? only.kind : "keep";
+  const when: When = triggers.length === 0 ? "manual" : only ? only.kind : "keep";
   const interval = only?.kind === "interval" ? splitInterval(only.everyMinutes) : { every: "1", unit: "hours" as Unit };
   return {
-    title: scout?.title ?? "",
-    name: scout?.name ?? "",
-    nameTouched: scout !== null,
-    instructions: scout?.instructions ?? "",
+    title: scout.title,
+    instructions: scout.instructions,
     when,
     ...interval,
     event: only?.kind === "event" ? only : { kind: "event", changes: ["created"], itemKinds: ["alert"], cooldownSeconds: 0 },
-    enabled: scout?.enabled ?? true,
-    description: scout?.description ?? "",
-    model: scout?.model ?? "claude-opus-5-5",
-    effort: scout?.effort ?? "",
-    maxTurns: scout?.maxTurns != null ? String(scout.maxTurns) : "",
-    maxBudgetUsd: scout?.maxBudgetUsd != null ? String(scout.maxBudgetUsd) : "",
-    timeoutMinutes: scout?.timeoutMinutes != null ? String(scout.timeoutMinutes) : "",
-    cwd: scout?.cwd ?? "",
-    mcpServers: scout && Object.keys(scout.mcpServers).length ? JSON.stringify(scout.mcpServers, null, 2) : "",
-    webhooks: scout?.webhooks ?? [],
+    enabled: scout.enabled,
+    description: scout.description,
+    model: scout.model,
+    effort: scout.effort ?? "",
+    maxTurns: scout.maxTurns != null ? String(scout.maxTurns) : "",
+    maxBudgetUsd: scout.maxBudgetUsd != null ? String(scout.maxBudgetUsd) : "",
+    timeoutMinutes: scout.timeoutMinutes != null ? String(scout.timeoutMinutes) : "",
+    cwd: scout.cwd ?? "",
+    mcpServers: Object.keys(scout.mcpServers).length ? JSON.stringify(scout.mcpServers, null, 2) : "",
+    webhooks: scout.webhooks,
   };
 }
 
@@ -97,10 +85,7 @@ function triggersFrom(d: Draft): ScoutTrigger[] | undefined {
 }
 
 /** Turn the draft into the API body. Throws a message the person can act on. */
-function toBody(d: Draft, editing: boolean): Record<string, unknown> {
-  if (!editing && !NAME_PATTERN.test(d.name.trim())) {
-    throw new Error("Set an ID under More options: lowercase letters, digits and -.");
-  }
+function toBody(d: Draft): Record<string, unknown> {
   let mcpServers: unknown = {};
   if (d.mcpServers.trim()) {
     try {
@@ -110,25 +95,21 @@ function toBody(d: Draft, editing: boolean): Record<string, unknown> {
     }
   }
   const num = (v: string) => (v.trim() ? Number(v) : undefined);
-  // An edit sends null to clear a field; a new scout leaves it out.
-  const empty = editing ? null : undefined;
-  const body: Record<string, unknown> = {
+  return {
     title: d.title.trim(),
     description: d.description,
     instructions: d.instructions,
     model: d.model.trim(),
-    effort: d.effort || empty,
-    maxTurns: num(d.maxTurns) ?? empty,
-    maxBudgetUsd: num(d.maxBudgetUsd) ?? empty,
-    timeoutMinutes: num(d.timeoutMinutes) ?? empty,
-    cwd: d.cwd.trim() || empty,
+    effort: d.effort || null,
+    maxTurns: num(d.maxTurns) ?? null,
+    maxBudgetUsd: num(d.maxBudgetUsd) ?? null,
+    timeoutMinutes: num(d.timeoutMinutes) ?? null,
+    cwd: d.cwd.trim() || null,
     mcpServers,
     triggers: triggersFrom(d),
     webhooks: d.webhooks.map((w) => ({ ...w, secret: w.secret || undefined })),
     enabled: d.enabled,
   };
-  if (!editing) body.name = d.name.trim();
-  return body;
 }
 
 function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: (id: string) => ReactNode }) {
@@ -142,30 +123,30 @@ function Field({ label, hint, children }: { label: string; hint?: ReactNode; chi
   );
 }
 
-/** The form on the new and edit scout pages. Edits `scout` when it is set. */
+/** Every setting of one scout, as a form. */
 export function ScoutForm({
   scout,
   onCancel,
   onSave,
 }: {
-  scout: Scout | null;
+  scout: Scout;
   onCancel: () => void;
   onSave: (body: Record<string, unknown>) => Promise<void>;
 }) {
   // `base` is the saved scout as the form last loaded it; edits diverge from it.
   const [base, setBase] = useState<Draft>(() => draftFrom(scout));
   const [draft, setDraft] = useState<Draft>(base);
-  const [loadedAt, setLoadedAt] = useState(scout?.updatedAt);
+  const [loadedAt, setLoadedAt] = useState(scout.updatedAt);
   const dirty = JSON.stringify(draft) !== JSON.stringify(base);
   const load = () => {
     const next = draftFrom(scout);
     setBase(next);
     setDraft(next);
-    setLoadedAt(scout?.updatedAt);
+    setLoadedAt(scout.updatedAt);
   };
   // Someone else saved the scout, such as the setup agent. Take their
   // version unless the person has unsaved edits.
-  const changedElsewhere = scout !== null && scout.updatedAt !== loadedAt;
+  const changedElsewhere = scout.updatedAt !== loadedAt;
   useEffect(() => {
     if (changedElsewhere && !dirty) load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -173,16 +154,13 @@ export function ScoutForm({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((d) => ({ ...d, [key]: value }));
-  const editing = scout !== null;
-
-  const setTitle = (title: string) => setDraft((d) => ({ ...d, title, name: d.nameTouched ? d.name : slug(title) }));
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setSaving(true);
     try {
-      await onSave(toBody(draft, editing));
+      await onSave(toBody(draft));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -205,7 +183,7 @@ export function ScoutForm({
 
           <Field label="Name">
             {(id) => (
-              <Input id={id} required autoFocus placeholder="Release watch" value={draft.title} onChange={(e) => setTitle(e.target.value)} />
+              <Input id={id} required autoFocus placeholder="Release watch" value={draft.title} onChange={(e) => set("title", e.target.value)} />
             )}
           </Field>
 
@@ -226,7 +204,7 @@ export function ScoutForm({
             <Field label="When should it run?">
               {(id) => (
                 <NativeSelect id={id} value={draft.when} onChange={(e) => set("when", e.target.value as When)} className="w-full">
-                  {draft.when === "keep" && scout && (
+                  {draft.when === "keep" && (
                     <NativeSelectOption value="keep">Keep: {scout.triggers.map(triggerLabel).join(", ")}</NativeSelectOption>
                   )}
                   <NativeSelectOption value="interval">On a schedule</NativeSelectOption>
@@ -286,17 +264,6 @@ export function ScoutForm({
             </summary>
             <div className="mt-4 grid gap-4">
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="ID" hint={editing ? "The ID does not change." : "Made from the name. Lowercase letters, digits and -."}>
-                  {(id) => (
-                    <Input
-                      id={id}
-                      disabled={editing}
-                      value={draft.name}
-                      onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value, nameTouched: true }))}
-                      className="font-mono"
-                    />
-                  )}
-                </Field>
                 <Field label="Description">
                   {(id) => <Input id={id} value={draft.description} onChange={(e) => set("description", e.target.value)} />}
                 </Field>
@@ -387,7 +354,7 @@ export function ScoutForm({
                 Cancel
               </Button>
               <Button type="submit" disabled={saving}>
-                {saving ? "Saving…" : editing ? "Save" : "Create scout"}
+                {saving ? "Saving…" : "Save"}
               </Button>
             </div>
           </div>

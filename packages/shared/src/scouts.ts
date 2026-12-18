@@ -219,14 +219,41 @@ export function scoutSource(name: string): string {
 }
 
 /** Who wrote a line in a setup thread. */
-export const ScoutThreadRoleSchema = z.enum(["person", "agent", "tool", "error"]);
+/**
+ * Who wrote a line in a setup thread. "question" is the agent asking with
+ * options; "run" is a test run the agent started.
+ */
+export const ScoutThreadRoleSchema = z.enum(["person", "agent", "tool", "error", "question", "run"]);
 export type ScoutThreadRole = z.infer<typeof ScoutThreadRoleSchema>;
+
+export interface ScoutQuestionOption {
+  label: string;
+  description?: string;
+}
+
+/** Structured parts of a thread line: a question's options or a run's id. */
+export interface ScoutThreadMessageData {
+  options?: ScoutQuestionOption[];
+  multiSelect?: boolean;
+  runId?: string;
+}
 
 export interface ScoutThreadMessage {
   seq: number;
   role: ScoutThreadRole;
   text: string;
+  data: ScoutThreadMessageData | null;
   createdAt: string;
+}
+
+/** What Vector found on this machine, for setup suggestions. */
+export interface ScoutSetupContext {
+  /** Command-line tools on Vector's PATH, with a short status when known. */
+  tools: { name: string; detail: string | null }[];
+  /** MCP servers in the person's Claude Code user settings. */
+  mcpServers: string[];
+  /** Sources that already send items to Vector. */
+  sources: string[];
 }
 
 /**

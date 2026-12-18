@@ -7,19 +7,83 @@ function clip(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 
-function toolLine(name: string, input: unknown): string {
-  const short = name.startsWith(`mcp__${SETUP_MCP_SERVER}__`) ? name.slice(SETUP_MCP_SERVER.length + 7) : name;
-  const args = JSON.stringify(input);
-  return args && args !== "{}" ? `${short} ${clip(args, 160)}` : short;
+/** [done, in progress] wording for the agent's own tools. */
+const OWN_TOOLS: Record<string, [string, string]> = {
+  get_scout: ["Read the scout", "Reading the scout"],
+  save_scout: ["Saved the scout", "Saving the scout"],
+  write_notebook: ["Wrote the notebook", "Writing the notebook"],
+  update_state: ["Set starting values", "Setting starting values"],
+  start_test_run: ["Started a test run", "Starting a test run"],
+  get_run: ["Checked the test run", "Waiting for the test run"],
+  list_items: ["Looked at Vector items", "Looking at Vector items"],
+  get_item: ["Read a Vector item", "Reading a Vector item"],
+  ask: ["Asked a question", "Asking a question"],
+};
+
+const VERBS: Record<string, [string, string]> = {
+  Bash: ["Ran", "Running"],
+  Read: ["Read", "Reading"],
+  Write: ["Wrote", "Writing"],
+  Edit: ["Edited", "Editing"],
+  Grep: ["Searched for", "Searching for"],
+  Glob: ["Listed", "Listing"],
+  WebFetch: ["Opened", "Opening"],
+  WebSearch: ["Searched the web for", "Searching the web for"],
+  Task: ["Asked a helper:", "Asking a helper:"],
+  Agent: ["Asked a helper:", "Asking a helper:"],
+};
+
+/** One plain line for a tool call, as the person sees it. */
+export function toolLine(name: string, input: unknown, tense: "done" | "now" = "done"): string {
+  const t = tense === "done" ? 0 : 1;
+  const args = (input ?? {}) as Record<string, unknown>;
+  const str = (key: string) => (typeof args[key] === "string" ? (args[key] as string) : "");
+  if (name.startsWith(`mcp__${SETUP_MCP_SERVER}__`)) {
+    const own = name.slice(SETUP_MCP_SERVER.length + 7);
+    return OWN_TOOLS[own]?.[t] ?? own;
+  }
+  const verb = VERBS[name]?.[t];
+  if (verb) {
+    const object =
+      name === "Bash"
+        ? clip(str("description") || str("command"), 120)
+        : clip(str("file_path") || str("pattern") || str("url") || str("query") || str("description"), 120);
+    // Bash with a description reads better as the description alone.
+    if (name === "Bash" && str("description")) return t === 0 ? object : `${object}…`;
+    return object ? `${verb} ${object}` : verb;
+  }
+  const mcp = name.match(/^mcp__(.+?)__(.+)$/);
+  if (mcp) return `${mcp[1]}: ${mcp[2]!.replaceAll("_", " ")}`;
+  return name;
 }
 
 async function relay(params: SetupTurnParams, msg: SDKMessage): Promise<void> {
   const { host } = params;
-  if (msg.type === "assistant" && !msg.parent_tool_use_id) {
-    for (const block of msg.message.content) {
-      if (block.type === "text" && block.text.trim()) await host.message("agent", block.text.trim());
-      else if (block.type === "tool_use") await host.message("tool", toolLine(block.name, block.input));
+  if ("parent_tool_use_id" in msg && msg.parent_tool_use_id) return;
+  if (msg.type === "stream_event") {
+    const event = msg.event;
+    if (event.type === "message_start") host.stream({ kind: "reset" });
+    else if (event.type === "content_block_start" && event.content_block.type === "tool_use") {
+      host.stream({ kind: "tool", name: toolLine(event.content_block.name, {}, "now") });
+    } else if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
+      host.stream({ kind: "text", text: event.delta.text });
     }
+    return;
+  }
+  if (msg.type === "assistant") {
+    let pending: string | null = null;
+    for (const block of msg.message.content) {
+      if (block.type === "text" && block.text.trim()) {
+        await host.message("agent", block.text.trim());
+        pending = null;
+      } else if (block.type === "tool_use") {
+        // The ask tool shows its own card; a tool line for it adds nothing.
+        if (block.name !== `mcp__${SETUP_MCP_SERVER}__ask`) await host.message("tool", toolLine(block.name, block.input));
+        pending = toolLine(block.name, block.input, "now");
+      }
+    }
+    // While a tool runs, say which; otherwise clear the live line.
+    host.stream(pending ? { kind: "tool", name: pending } : { kind: "reset" });
   }
 }
 
@@ -45,6 +109,8 @@ export async function runSetupTurn(params: SetupTurnParams): Promise<SetupTurnOu
     permissionMode: "bypassPermissions",
     allowDangerouslySkipPermissions: true,
     settingSources: ["user"],
+    // Stream reply text to the page as it is written.
+    includePartialMessages: true,
     // Saved sessions let the next turn resume this one.
     ...(params.resume ? { resume: params.threadId } : { sessionId: params.threadId }),
     mcpServers: { [SETUP_MCP_SERVER]: createSetupTools(params.host) },
@@ -53,7 +119,7 @@ export async function runSetupTurn(params: SetupTurnParams): Promise<SetupTurnOu
 
   try {
     let outcome: SetupTurnOutcome | null = null;
-    const prompt = setupTurnPrompt(params.message, !params.resume, params.scoutName);
+    const prompt = setupTurnPrompt(params.message, !params.resume, params.scoutName, params.context);
     for await (const msg of params.query({ prompt, options })) {
       await relay(params, msg);
       if (msg.type === "result") {

@@ -3,14 +3,13 @@ import { Markdown } from "@vector/ui/components/Markdown.tsx";
 import { Alert, AlertDescription } from "@vector/ui/components/ui/alert";
 import { Badge } from "@vector/ui/components/ui/badge";
 import { Button } from "@vector/ui/components/ui/button";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@vector/ui/components/ui/empty";
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@vector/ui/components/ui/item";
 import { Separator } from "@vector/ui/components/ui/separator";
 import { Switch } from "@vector/ui/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@vector/ui/components/ui/tabs";
 import { Textarea } from "@vector/ui/components/ui/textarea";
 import { clockTime, dayLabel, timeAgo } from "@vector/ui/lib/format.ts";
-import { ChevronDown, ChevronRight, Pencil, Play, Plus, Radar, Square, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, MessageSquare, Pencil, Play, Plus, Settings2, Square, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { PageHeader } from "../components/PageHeader.tsx";
@@ -319,6 +318,10 @@ function SettingsTab({ scout }: { scout: ScoutDetail }) {
   ].filter(Boolean);
   return (
     <div className="grid gap-4">
+      <Button size="sm" variant="outline" className="w-fit" nativeButton={false} render={<Link to={`/scouts/${scout.name}/settings`} />}>
+        <Settings2 />
+        Change settings
+      </Button>
       <dl>
         {row("Triggers", scout.triggers.length ? scout.triggers.map(triggerLabel).join(", ") : "Manual only")}
         {row("Next run", scout.nextRunAt ? `${dayLabel(scout.nextRunAt)}, ${clockTime(scout.nextRunAt)}` : "None scheduled")}
@@ -376,8 +379,8 @@ function ScoutPane({ scout, actions }: { scout: ScoutDetail; actions: ScoutActio
             {busy ? "Run again after this" : "Run now"}
           </Button>
           <Button size="sm" variant="outline" onClick={() => actions.edit(scout)}>
-            <Pencil />
-            Edit
+            <MessageSquare />
+            Refine with Claude
           </Button>
           {confirmDelete ? (
             <>
@@ -433,27 +436,6 @@ function ScoutPane({ scout, actions }: { scout: ScoutDetail; actions: ScoutActio
   );
 }
 
-function NoScouts({ onCreate }: { onCreate: () => void }) {
-  return (
-    <Empty className="settle border-0 p-6">
-      <EmptyHeader>
-        <EmptyMedia variant="icon">
-          <Radar />
-        </EmptyMedia>
-        <EmptyTitle>No scouts yet.</EmptyTitle>
-        <EmptyDescription>
-          A scout is an agent that watches something for you. It keeps a notebook and reports through alerts, decisions,
-          updates, notifications and webhooks.
-        </EmptyDescription>
-      </EmptyHeader>
-      <Button size="sm" onClick={onCreate}>
-        <Plus />
-        New scout
-      </Button>
-    </Empty>
-  );
-}
-
 export function ScoutsView({
   scouts,
   focus,
@@ -493,15 +475,11 @@ export function ScoutsView({
       >
         {pane !== "detail" && (
           <aside aria-label="Scouts" className="lg:sticky lg:top-4">
-            {scouts.length === 0 ? (
-              <NoScouts onCreate={onCreate} />
-            ) : (
-              <ItemGroup className="gap-0.5">
-                {scouts.map((s) => (
-                  <ScoutRow key={s.id} scout={s} selected={s.name === focus?.name} onSelect={onSelect} />
-                ))}
-              </ItemGroup>
-            )}
+            <ItemGroup className="gap-0.5">
+              {scouts.map((s) => (
+                <ScoutRow key={s.id} scout={s} selected={s.name === focus?.name} onSelect={onSelect} />
+              ))}
+            </ItemGroup>
           </aside>
         )}
         {pane === "detail" && <BackBar label="Scouts" onBack={onBack} />}
