@@ -1,28 +1,38 @@
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { resolve } from "node:path";
 import type { McpUiView } from "@vector/shared";
 
-const FALLBACK_HTML = `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Vector</title>
-<style>
-  body { margin: 0; padding: 16px; font: 14px/1.5 system-ui, sans-serif; color: #3c4643; }
-</style>
-</head>
-<body>
-  <p>The Vector view is not built. Run <code>bun run build</code>.</p>
-</body>
-</html>`;
+const views = new Map<McpUiView, Promise<string>>();
 
-export function loadMcpUiHtml(mcpUiDir: string | undefined, view: McpUiView): string {
-  if (mcpUiDir) {
-    const filePath = join(mcpUiDir, `${view}.html`);
-    if (existsSync(filePath)) {
-      return readFileSync(filePath, "utf-8");
-    }
+/**
+ * One MCP Apps view as a single HTML file: MCP Apps load views with no
+ * resource domains, so every script and style is inline. A packaged binary
+ * carries the views; from source they build on first use.
+ */
+export function loadMcpUiHtml(view: McpUiView): Promise<string> {
+  if (typeof VECTOR_MCP_UI !== "undefined") return Promise.resolve(VECTOR_MCP_UI[view]);
+  let html = views.get(view);
+  if (!html) {
+    html = buildMcpUiView(view);
+    views.set(view, html);
+    html.catch(() => views.delete(view));
   }
-  return FALLBACK_HTML;
+  return html;
+}
+
+/** Build a view from packages/mcp-ui into one HTML file. Also used by the package script. */
+export async function buildMcpUiView(view: McpUiView): Promise<string> {
+  // A computed name keeps the Tailwind plugin out of the compiled binary.
+  const pluginName = "bun-plugin-tailwind";
+  const tailwind = (await import(pluginName)).default;
+  const result = await Bun.build({
+    entrypoints: [resolve(import.meta.dir, `../../../mcp-ui/${view}.html`)],
+    compile: true,
+    target: "browser",
+    minify: true,
+    plugins: [tailwind],
+  });
+  if (!result.success) throw new AggregateError(result.logs, `The ${view} view did not build.`);
+  const page = result.outputs.find((o) => o.path.endsWith(".html"));
+  if (!page) throw new Error(`The ${view} view built no HTML.`);
+  return page.text();
 }

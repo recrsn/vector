@@ -543,7 +543,6 @@ export class VectorMcpServer {
     private readonly options: {
       scouts: ScoutServices;
       baseUrl: string;
-      mcpUiDir?: string;
     },
   ) {
     this.unsubscribeStore = this.store.onChange((change) => {
@@ -1104,7 +1103,7 @@ export class VectorMcpServer {
           {
             uri,
             mimeType: MCP_UI_MIME_TYPE,
-            text: loadMcpUiHtml(this.options.mcpUiDir, view.id),
+            text: await loadMcpUiHtml(view.id),
             _meta: { ui: MCP_UI_RESOURCE_META },
           },
         ],

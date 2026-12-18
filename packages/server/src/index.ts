@@ -12,10 +12,11 @@ import { ScoutStore } from "./scouts/store.ts";
 import { ScoutThreadStore } from "./scouts/threads.ts";
 import { installService, serviceStatus, uninstallService } from "./service.ts";
 import { VectorStore } from "./store.ts";
+import { webRoutes } from "./web.ts";
 
 const USAGE = `Usage:
-  vector [serve] [--host H] [--port P] [--db PATH] [--web-dir DIR] [--demo]
-  vector service install [--host H] [--port P] [--db PATH] [--web-dir DIR]
+  vector [serve] [--host H] [--port P] [--db PATH] [--demo]
+  vector service install [--host H] [--port P] [--db PATH]
   vector service uninstall
   vector service status`;
 
@@ -30,7 +31,6 @@ const { values, positionals } = parseArgs({
       default:
         process.env.VECTOR_DB_PATH ?? join(homedir(), ".local", "state", "vector", "vector.db"),
     },
-    "web-dir": { type: "string", default: process.env.VECTOR_WEB_DIR },
     demo: { type: "boolean", default: false },
     help: { type: "boolean", short: "h", default: false },
   },
@@ -42,28 +42,8 @@ const port = Number.parseInt(String(values.port), 10) || 4310;
 /** A compiled binary runs from Bun's virtual filesystem. */
 const compiled = import.meta.dir.startsWith("/$bunfs");
 
-/** Web assets: the flag, then `web/` beside the binary, then the repo build. */
-function resolveWebDir(): string | null {
-  const candidates = [
-    values["web-dir"] ? resolve(String(values["web-dir"])) : null,
-    join(dirname(process.execPath), "web"),
-    compiled ? null : resolve(import.meta.dir, "../../web/dist"),
-  ];
-  return candidates.find((c): c is string => Boolean(c && existsSync(join(c, "index.html")))) ?? null;
-}
-
-/** MCP Apps views: `mcp-ui/` inside the web assets (release layout), then the repo build. */
-function resolveMcpUiDir(webDir: string | undefined): string | undefined {
-  const candidates = [
-    webDir ? join(webDir, "mcp-ui") : null,
-    compiled ? null : resolve(import.meta.dir, "../../mcp-ui/dist"),
-  ];
-  return candidates.find((c): c is string => Boolean(c && existsSync(join(c, "item.html")))) ?? undefined;
-}
-
 async function serve() {
   const dbPath = values.demo && !process.env.VECTOR_DB_PATH ? ":memory:" : String(values.db);
-  const staticDir = resolveWebDir() ?? undefined;
   const baseUrl = `http://${host === "0.0.0.0" ? "127.0.0.1" : host}:${port}`;
 
   const dbCtx = await createDatabase(dbPath);
@@ -92,8 +72,6 @@ async function serve() {
     store,
     scouts: { store: scoutStore, manager: scoutManager, threads: threadStore, setup: setupManager },
     baseUrl,
-    staticDir,
-    mcpUiDir: resolveMcpUiDir(staticDir),
   });
 
   const server = Bun.serve({
@@ -101,6 +79,13 @@ async function serve() {
     port,
     // Above the 55 s ask wait and the 25 s SSE heartbeat.
     idleTimeout: 120,
+    // From source, Bun bundles the web app on request and hot-reloads it.
+    development: compiled ? false : { hmr: true, console: true },
+    routes: {
+      ...webRoutes,
+      "/api/*": (req) => app.fetch(req),
+      "/mcp": (req) => app.fetch(req),
+    },
     fetch: (req) => app.fetch(req),
   });
   await scoutManager.start();
@@ -108,7 +93,7 @@ async function serve() {
   const claude = Bun.which("claude");
 
   console.log(`Vector running at ${baseUrl}`);
-  console.log(`  Web UI:   ${baseUrl}/${staticDir ? "" : " (assets not found; run the build)"}`);
+  console.log(`  Web UI:   ${baseUrl}/`);
   console.log(`  MCP HTTP: ${baseUrl}/mcp`);
   console.log(`  Database: ${dbPath}`);
   console.log(`  Scouts:   ${claude ? `claude at ${claude}` : "claude not found on PATH; scout runs will fail"}`);
@@ -148,7 +133,6 @@ function service(action: string | undefined) {
         host,
         port,
         dbPath: resolve(String(values.db)),
-        webDir: resolveWebDir(),
         path: servicePath(),
       }),
     );

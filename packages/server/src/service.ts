@@ -17,7 +17,6 @@ export interface ServiceOptions {
   host: string;
   port: number;
   dbPath: string;
-  webDir: string | null;
   /** PATH for the service, so scouts find `claude`. */
   path: string;
 }
@@ -39,9 +38,7 @@ function xmlEscape(value: string): string {
 }
 
 function serviceArgs(opts: ServiceOptions): string[] {
-  const args = [opts.command, "serve", "--host", opts.host, "--port", String(opts.port), "--db", opts.dbPath];
-  if (opts.webDir) args.push("--web-dir", opts.webDir);
-  return args;
+  return [opts.command, "serve", "--host", opts.host, "--port", String(opts.port), "--db", opts.dbPath];
 }
 
 // ---------- macOS (launchd) ----------

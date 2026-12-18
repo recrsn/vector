@@ -1,5 +1,3 @@
-import { existsSync } from "node:fs";
-import { join, normalize } from "node:path";
 import {
   ListItemsInputSchema,
   RecordAlertInputSchema,
@@ -18,18 +16,15 @@ export interface VectorServerOptions {
   store: VectorStore;
   scouts: ScoutServices;
   baseUrl: string;
-  staticDir?: string;
-  mcpUiDir?: string;
 }
 
 const encoder = new TextEncoder();
 
 export function createVectorApp(options: VectorServerOptions) {
-  const { store, staticDir } = options;
+  const { store } = options;
   const mcp = new VectorMcpServer(store, {
     scouts: options.scouts,
     baseUrl: options.baseUrl,
-    mcpUiDir: options.mcpUiDir,
   });
 
   const uiClients = new Set<ReadableStreamDefaultController<Uint8Array>>();
@@ -192,44 +187,6 @@ export function createVectorApp(options: VectorServerOptions) {
   }
 
   /** Hashed assets cache forever; the shell, manifest and worker always revalidate. */
-  function staticHeaders(path: string): HeadersInit {
-    if (path.startsWith("/assets/")) {
-      return { "cache-control": "public, max-age=31536000, immutable" };
-    }
-    if (path.endsWith(".webmanifest")) {
-      return { "content-type": "application/manifest+json", "cache-control": "no-cache" };
-    }
-    if (path === "/sw.js") {
-      return { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache" };
-    }
-    if (path.endsWith(".html")) return { "cache-control": "no-cache" };
-    return {};
-  }
-
-  function serveStatic(url: URL): Response {
-    if (!staticDir || !existsSync(staticDir)) {
-      return new Response(
-        "Vector Web UI not built yet. Run `bun run build` or `bun run dev:web`.",
-        { status: 503, headers: { "content-type": "text/plain" } },
-      );
-    }
-
-    const reqPath = url.pathname === "/" ? "/index.html" : url.pathname;
-    const safePath = normalize(reqPath).replace(/^(\.\.(\/|\\|$))+/, "");
-    const candidate = join(staticDir, safePath);
-
-    if (existsSync(candidate) && !candidate.endsWith("/")) {
-      return new Response(Bun.file(candidate), { headers: staticHeaders(safePath) });
-    }
-
-    const indexPath = join(staticDir, "index.html");
-    if (existsSync(indexPath)) {
-      return new Response(Bun.file(indexPath), { headers: staticHeaders("/index.html") });
-    }
-
-    return new Response("Not Found", { status: 404 });
-  }
-
   return {
     mcp,
     close() {
@@ -250,7 +207,7 @@ export function createVectorApp(options: VectorServerOptions) {
     async fetch(req: Request): Promise<Response> {
       const url = new URL(req.url);
 
-      // Basic CORS for local dev (Vite on :5173 -> server on :4310)
+      // CORS for MCP clients and tools on other origins.
       if (req.method === "OPTIONS") {
         return new Response(null, {
           status: 204,
@@ -271,7 +228,8 @@ export function createVectorApp(options: VectorServerOptions) {
         } else if (url.pathname.startsWith("/api/")) {
           res = await handleApi(req, url);
         } else {
-          res = serveStatic(url);
+          // Bun serves the web app from its routes before this handler.
+          res = new Response("Not Found", { status: 404 });
         }
 
         res.headers.set("access-control-allow-origin", "*");

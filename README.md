@@ -10,9 +10,10 @@ Vector replaces high-volume structured approvals, alerts, and status feeds with 
 
 ```bash
 bun install
-bun run build
 bun run start
 ```
+
+Bun serves the web app on the same port as the API. No build step is needed: Bun bundles the app on request.
 
 Or launch immediately with sample data (in-memory DB):
 
@@ -96,6 +97,7 @@ During a run the scout uses its own tools on an in-process MCP server: `read_not
 ## Development & Tests
 
 ```bash
+bun run dev       # restarts the server on server changes, hot-reloads the web app
 bun test
 bun run typecheck
 ```
@@ -103,7 +105,7 @@ bun run typecheck
 ## Run as a background service
 
 ```bash
-bun run package          # dist/vector (single binary) + dist/web
+bun run package          # dist/vector: one binary with the web app and MCP views inside
                          # cross-compile: bun run package --target=bun-linux-x64
 bun run install:service  # installs to ~/.local/share/vector, links ~/.local/bin/vector, starts the service
 vector service status    # or: vector service uninstall
