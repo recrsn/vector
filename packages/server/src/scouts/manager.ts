@@ -89,6 +89,8 @@ export class ScoutManager {
   private readonly active = new Map<string, ActiveRun>();
   /** One follow-up trigger per busy scout; the newest wins. */
   private readonly pending = new Map<string, ScoutRunTrigger>();
+  /** Scouts whose run is being created; they count as busy. */
+  private readonly reserved = new Set<string>();
   private readonly lastEventRun = new Map<string, number>();
   private readonly listeners = new Set<(change: ScoutChange) => void>();
   private readonly running = new Set<Promise<void>>();
@@ -171,14 +173,24 @@ export class ScoutManager {
     if (!scout.enabled && trigger.kind !== "manual") {
       return { run: null, coalesced: false, skipped: "The scout is off." };
     }
+    // The check and the reservation run without an await between them, so
+    // two dispatches at once cannot both start a run.
     const busy =
-      [...this.active.values()].some((r) => r.scoutId === scout.id) || this.queue.some((q) => q.scoutId === scout.id);
+      this.reserved.has(scout.id) ||
+      [...this.active.values()].some((r) => r.scoutId === scout.id) ||
+      this.queue.some((q) => q.scoutId === scout.id);
     if (busy) {
       this.pending.set(scout.id, trigger);
       return { run: null, coalesced: true };
     }
-    const run = await this.scouts.createRun(scout.id, trigger);
-    this.queue.push({ scoutId: scout.id, runId: run.id });
+    this.reserved.add(scout.id);
+    let run: ScoutRun;
+    try {
+      run = await this.scouts.createRun(scout.id, trigger);
+      this.queue.push({ scoutId: scout.id, runId: run.id });
+    } finally {
+      this.reserved.delete(scout.id);
+    }
     this.emit({ type: "scout.changed", scoutId: scout.id, runId: run.id });
     this.pump();
     return { run, coalesced: false };
@@ -234,7 +246,22 @@ export class ScoutManager {
     }
   }
 
+  /** Run one queued run. Any error ends the run as failed, never as stuck. */
   private async execute(scoutId: string, runId: string, controller: AbortController): Promise<void> {
+    try {
+      await this.executeRun(scoutId, runId, controller);
+    } catch (err) {
+      const error = err instanceof Error ? err.message : String(err);
+      console.error(`scout run ${runId} failed:`, err);
+      if (!(await this.scouts.findScout(scoutId).catch(() => null))) return;
+      await this.scouts
+        .updateRun(runId, { status: "failed", finishedAt: nowIso(), error })
+        .catch((e) => console.error("could not record the failed run:", e));
+      this.emit({ type: "scout.changed", scoutId, runId });
+    }
+  }
+
+  private async executeRun(scoutId: string, runId: string, controller: AbortController): Promise<void> {
     const scout = await this.scouts.findScout(scoutId);
     if (!scout) return;
     const run = await this.scouts.getRun(runId);
@@ -270,17 +297,21 @@ export class ScoutManager {
         error: "The claude executable is not on PATH. Install Claude Code and restart Vector with claude on its PATH.",
       };
     } else {
-      const cwd = scout.cwd ?? join(this.options.workDir, scout.name);
-      mkdirSync(cwd, { recursive: true });
-      outcome = await this.runner({
-        scout,
-        run,
-        previousRun: await this.scouts.previousRun(scoutId, runId),
-        host,
-        claudePath,
-        cwd,
-        signal: controller.signal,
-      });
+      try {
+        const cwd = scout.cwd ?? join(this.options.workDir, scout.name);
+        mkdirSync(cwd, { recursive: true });
+        outcome = await this.runner({
+          scout,
+          run,
+          previousRun: await this.scouts.previousRun(scoutId, runId),
+          host,
+          claudePath,
+          cwd,
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timeout);
+      }
     }
     clearTimeout(timeout);
     // A timeout aborts the run; report it as a failure, not a cancel.
@@ -291,6 +322,7 @@ export class ScoutManager {
     if (outcome.error) log.push({ at: nowIso(), type: "error", text: outcome.error });
 
     if (flushTimer) clearTimeout(flushTimer);
+    flushTimer = null;
     // The scout may be gone (deleted mid-run); its runs went with it.
     if (!(await this.scouts.findScout(scoutId))) return;
     await this.scouts.updateRun(runId, {

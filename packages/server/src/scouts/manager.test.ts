@@ -178,4 +178,44 @@ describe("scouts", () => {
     expect((await scouts.getRevision(scout.id, 1))?.bodyMd).toBe("one");
     expect((await scouts.listRevisions(scout.id)).map((r) => r.revision)).toEqual([2, 1]);
   });
+
+  test("two dispatches at once start one run and one follow-up", async () => {
+    const scout = await scouts.createScout(input({ enabled: true }));
+    const results = await Promise.all([
+      manager.dispatch(scout.id, { kind: "webhook", detail: { n: 1 } }),
+      manager.dispatch(scout.id, { kind: "webhook", detail: { n: 2 } }),
+    ]);
+    expect(results.filter((r) => r.run).length).toBe(1);
+    expect(results.filter((r) => r.coalesced).length).toBe(1);
+    await manager.idle();
+    expect(calls).toHaveLength(2);
+  });
+
+  test("a run whose setup throws ends as failed", async () => {
+    const scout = await scouts.createScout(input({ cwd: "/dev/null/nope" }));
+    const { run } = await manager.dispatch(scout.id, { kind: "manual", detail: {} });
+    await manager.idle();
+    const after = await scouts.getRun(run!.id);
+    expect(after.status).toBe("failed");
+    expect(after.error).toBeTruthy();
+    expect(calls).toHaveLength(0);
+  });
+
+  test("PATCH changes only the fields it sends, and null clears optional ones", async () => {
+    const app = createVectorApp({ store, scouts: { store: scouts, manager }, baseUrl: "http://x" });
+    await scouts.createScout(
+      input({ triggers: [{ kind: "interval", everyMinutes: 15 }], model: "claude-sonnet-5-5", maxTurns: 7, effort: "high", maxBudgetUsd: 2, cwd: "/tmp/w" }),
+    );
+    const patch = (body: unknown) =>
+      app.fetch(new Request("http://x/api/scouts/watch", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+    expect((await patch({ enabled: true })).status).toBe(200);
+    let after = await scouts.getScout("watch");
+    expect(after).toMatchObject({ enabled: true, model: "claude-sonnet-5-5", maxTurns: 7, effort: "high", maxBudgetUsd: 2, cwd: "/tmp/w" });
+    expect(after.triggers).toEqual([{ kind: "interval", everyMinutes: 15 }]);
+    expect(after.nextRunAt).not.toBeNull();
+    expect((await patch({ effort: null, maxBudgetUsd: null, cwd: null })).status).toBe(200);
+    after = await scouts.getScout("watch");
+    expect(after).toMatchObject({ effort: null, maxBudgetUsd: null, cwd: null, maxTurns: 7 });
+    app.close();
+  });
 });

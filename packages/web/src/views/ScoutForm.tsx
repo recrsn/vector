@@ -70,16 +70,18 @@ function toBody(d: Draft, editing: boolean): Record<string, unknown> {
     }
   }
   const num = (v: string) => (v.trim() ? Number(v) : undefined);
+  // An edit sends null to clear a field; a new scout leaves it out.
+  const empty = editing ? null : undefined;
   const body: Record<string, unknown> = {
     title: d.title.trim(),
     description: d.description,
     instructions: d.instructions,
     model: d.model.trim(),
-    effort: d.effort || undefined,
+    effort: d.effort || empty,
     maxTurns: num(d.maxTurns),
-    maxBudgetUsd: num(d.maxBudgetUsd),
+    maxBudgetUsd: num(d.maxBudgetUsd) ?? empty,
     timeoutMinutes: num(d.timeoutMinutes),
-    cwd: d.cwd.trim() || undefined,
+    cwd: d.cwd.trim() || empty,
     mcpServers,
     triggers: d.triggers,
     webhooks: d.webhooks.map((w) => ({ ...w, secret: w.secret || undefined })),

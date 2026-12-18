@@ -85,6 +85,10 @@ During a run the scout uses its own tools on an in-process MCP server: `read_not
 
 **Limits.** A scout runs Claude Code with every tool and no permission prompts (`bypassPermissions`), in its own folder under `<db dir>/scouts/<name>/` unless you set `cwd`. It loads your user settings, so your user MCP servers, skills and `CLAUDE.md` apply. Per scout you set the model (default `claude-opus-5-5`), effort, max turns, a dollar budget per run and a timeout.
 
+**Security.** The scout API (`/api/scouts`, `save_scout`, `run_scout`) has no authentication. A scout runs shell commands as your user, so anyone who can reach Vector's port can run commands on the host. Keep Vector on `127.0.0.1`, or on a network you trust such as your tailnet. `GET /api/scouts` and `get_scout` return webhook tokens and signing secrets.
+
+**Loops.** Two scouts with event triggers can wake each other. The cooldown limits how often, but it does not stop the loop. Filter event triggers by source to prevent it.
+
 **Requirements.** Vector runs the `claude` executable it finds on its `PATH`. Install Claude Code and sign in (`claude` then `/login`, or set `ANTHROPIC_API_KEY`). `vector service install` saves your shell's `PATH` into the launchd or systemd unit, so run it from a shell where `claude` works. New scouts start off.
 
 ## Development & Tests

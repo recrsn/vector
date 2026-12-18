@@ -86,8 +86,16 @@ const scoutConfigShape = {
 export const ScoutInputSchema = z.object(scoutConfigShape);
 export type ScoutInput = z.infer<typeof ScoutInputSchema>;
 
-/** A partial update. The name never changes. */
-export const ScoutPatchSchema = z.object(scoutConfigShape).omit({ name: true }).partial();
+/** A partial update. The name never changes. Null clears effort, budget and cwd. */
+export const ScoutPatchSchema = z
+  .object(scoutConfigShape)
+  .omit({ name: true })
+  .partial()
+  .extend({
+    effort: ScoutEffortSchema.nullable().optional(),
+    maxBudgetUsd: z.number().positive().max(1000).nullable().optional(),
+    cwd: z.string().min(1).max(1024).nullable().optional(),
+  });
 export type ScoutPatch = z.infer<typeof ScoutPatchSchema>;
 
 export const ScoutStatusSchema = z.enum(["idle", "queued", "running"]);
