@@ -60,7 +60,8 @@ export async function runScout(params: RunScoutParams): Promise<ScoutRunOutcome>
     abortController,
     cwd: params.cwd,
     model,
-    ...(scout.effort ? { effort: scout.effort } : {}),
+    // The scout's effort is tuned for the main model; a checker uses the model's default.
+    ...(scout.effort && !checker ? { effort: scout.effort } : {}),
     ...(scout.maxTurns != null ? { maxTurns: scout.maxTurns } : {}),
     ...(scout.maxBudgetUsd != null ? { maxBudgetUsd: scout.maxBudgetUsd } : {}),
     pathToClaudeCodeExecutable: params.claudePath,

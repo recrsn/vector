@@ -1,4 +1,4 @@
-import type { Scout, ScoutRunMemory, ScoutRunTier, ScoutRunTrigger, ScoutSignal, ScoutTriggerKind } from "@vector/shared";
+import type { Scout, ScoutRun, ScoutRunMemory, ScoutRunTier, ScoutRunTrigger, ScoutSignal, ScoutTriggerKind } from "@vector/shared";
 
 /** The signals a run checks: those on watches in their window, and standing ones. */
 export function liveSignals(memory: ScoutRunMemory): ScoutSignal[] {
@@ -17,17 +17,21 @@ const WAKES: Record<Exclude<ScoutTriggerKind, "interval">, string> = {
 /**
  * Pick the tier for a run. A checker run only re-reads saved recipes, so
  * anything that needs judgment goes to the analyst: a person or another
- * agent asked, a window closed, or a signal has no recipe yet.
+ * agent asked, a window closed, or a signal has no recipe yet. The analyst
+ * also runs after any run that did not succeed: a checker only escalates on
+ * a change, so a lost analyst run would leave a lasting breach unreported.
  */
 export function chooseTier(
   scout: Scout,
   trigger: ScoutRunTrigger,
+  previousRun: ScoutRun | null,
   memory: ScoutRunMemory,
   now = new Date(),
 ): { tier: ScoutRunTier; reason: string } {
   const analyst = (reason: string) => ({ tier: "analyst" as const, reason });
   if (!scout.checkerModel) return analyst("The scout has no checker model.");
   if (trigger.kind !== "interval") return analyst(WAKES[trigger.kind]);
+  if (previousRun && previousRun.status !== "succeeded") return analyst(`The last run ended ${previousRun.status}.`);
   const closed = memory.watches.find((w) => w.status === "watching" && w.closesAt && Date.parse(w.closesAt) <= now.getTime());
   if (closed) return analyst(`The window of ${closed.key} closed.`);
   const signals = liveSignals(memory);

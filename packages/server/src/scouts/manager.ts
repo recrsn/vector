@@ -283,7 +283,8 @@ export class ScoutManager {
       flushTimer ??= setTimeout(() => void flush(), LOG_FLUSH_MS);
     });
     const memory = await this.scouts.watches.runMemory(scoutId);
-    const { tier, reason: why } = chooseTier(scout, run.trigger, memory);
+    const previousRun = await this.scouts.previousRun(scoutId, runId);
+    const { tier, reason: why } = chooseTier(scout, run.trigger, previousRun, memory);
     const model = tier === "checker" && scout.checkerModel ? scout.checkerModel : scout.model;
     log.push({ at: nowIso(), type: "system", text: `${tier === "checker" ? "Checker" : "Analyst"} run on ${model}. ${why}` });
 
@@ -314,7 +315,7 @@ export class ScoutManager {
         outcome = await this.runner({
           scout,
           run,
-          previousRun: await this.scouts.previousRun(scoutId, runId),
+          previousRun,
           tier,
           memory,
           host,

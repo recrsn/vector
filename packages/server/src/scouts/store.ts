@@ -15,7 +15,7 @@ import {
   type Severity,
   scoutSource,
 } from "@vector/shared";
-import type { Kysely } from "kysely";
+import { type Kysely, sql } from "kysely";
 import type { Database, ScoutNotebookRevisionRow, ScoutRow, ScoutRunRow } from "../db/types.ts";
 import { VectorError } from "../store.ts";
 import { WatchStore } from "./watches.ts";
@@ -396,7 +396,8 @@ export class ScoutStore {
       .selectAll()
       .where("scout_id", "=", scoutId)
       .orderBy("queued_at", "desc")
-      .orderBy("id", "desc")
+      // Ids are random; rowid keeps runs queued in the same millisecond in order.
+      .orderBy(sql`rowid`, "desc")
       .limit(limit)
       .execute();
     return rows.map(mapRun);
@@ -411,6 +412,8 @@ export class ScoutStore {
       .where("id", "!=", beforeRunId)
       .where("status", "not in", ACTIVE_RUN_STATUSES)
       .orderBy("finished_at", "desc")
+      // Runs can finish in the same millisecond; the later one was created later.
+      .orderBy(sql`rowid`, "desc")
       .limit(1)
       .executeTakeFirst();
     return row ? mapRun(row) : null;

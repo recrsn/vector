@@ -313,6 +313,24 @@ describe("scouts", () => {
       expect(calls[1]!.run.trigger.detail.reasons).toEqual(["The checker run failed: recipe broke"]);
     });
 
+    test("after an escalated analyst run fails, the next interval wake runs the analyst", async () => {
+      const { scout, signal } = await tiered();
+      behavior = async ({ host, tier }) => {
+        if (tier === "checker") {
+          await host.recordChecks({ checks: [{ signalId: signal.id, status: "breach", value: "500" }] });
+          return DONE;
+        }
+        return { ...DONE, status: "failed", error: "analyst crashed" };
+      };
+      await manager.dispatch(scout.id, interval);
+      await manager.idle();
+      expect(calls.map((c) => c.tier)).toEqual(["checker", "analyst"]);
+      // The breach lasts, so a checker would see no change and stay silent.
+      await manager.dispatch(scout.id, interval);
+      await manager.idle();
+      expect(calls.map((c) => c.tier)).toEqual(["checker", "analyst", "analyst"]);
+    });
+
     test("an interval that arrives during a run does not replace a waiting escalation", async () => {
       const { scout } = await tiered();
       let first = true;
