@@ -11,6 +11,7 @@ import { BackBar } from "./Inbox.tsx";
 import { NOTEBOOK_BLOCKS, NOTEBOOK_GROUPS } from "./NotebookViz.tsx";
 import { ScoutChat } from "./ScoutChat.tsx";
 import { ScoutTimeline } from "./ScoutTimeline.tsx";
+import { moment, WatchSummaryRow } from "./Watches.tsx";
 
 export function triggerLabel(t: ScoutTrigger): string {
   if (t.kind === "interval") {
@@ -111,6 +112,12 @@ function ScoutRow({ scout, onSelect }: { scout: Scout; onSelect: (name: string) 
           <span className="text-muted-foreground tabular-nums">
             {scout.enabled && scout.nextRunAt ? `${runs}, next ${clockTime(scout.nextRunAt)}` : runs}
           </span>
+          {scout.openWatches > 0 && (
+            <span className="text-muted-foreground tabular-nums">
+              {scout.openWatches} open watch{scout.openWatches === 1 ? "" : "es"}
+              {scout.enabled && scout.nextWakeAt ? `, wakes ${moment(scout.nextWakeAt)}` : ""}
+            </span>
+          )}
         </span>
       </button>
     </li>
@@ -161,6 +168,33 @@ function Notebook({ scout, onSave }: { scout: ScoutDetail; onSave: (bodyMd: stri
         <Markdown source={scout.notebookMd} blocks={NOTEBOOK_BLOCKS} groups={NOTEBOOK_GROUPS} />
       ) : null}
     </div>
+  );
+}
+
+/** Open watches in a line each, and a way to every signal the scout tracks. */
+function WatchesSummary({ scout }: { scout: ScoutDetail }) {
+  const open = scout.watches.filter((w) => w.status === "pending" || w.status === "watching");
+  const standing = scout.standing.filter((s) => s.status !== "retired").length;
+  if (!open.length && !standing && !scout.watches.length) return null;
+  return (
+    <section className="grid gap-3">
+      <div className="flex items-baseline gap-3">
+        <h3 className="text-sm font-medium">Watches</h3>
+        <span className="text-xs text-muted-foreground">
+          {open.length} open, {standing} standing signal{standing === 1 ? "" : "s"}
+        </span>
+        <Link to={`/scouts/${scout.name}/watches`} className="ml-auto text-sm text-primary underline-offset-2 hover:underline">
+          All watches and signals
+        </Link>
+      </div>
+      {open.length > 0 && (
+        <ul className="grid divide-y rounded-2xl border">
+          {open.map((w) => (
+            <WatchSummaryRow key={w.id} watch={w} />
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 
@@ -220,6 +254,7 @@ function ScoutPane({ scout, actions }: { scout: ScoutDetail; actions: ScoutActio
         {scout.description && <p className="text-sm text-ink-soft">{scout.description}</p>}
       </header>
       <Notebook scout={scout} onSave={(md) => actions.saveNotebook(scout, md)} />
+      <WatchesSummary scout={scout} />
       <section className="grid gap-3">
         <h3 className="text-sm font-medium">Timeline</h3>
         <ScoutTimeline events={scout.timeline} scoutName={scout.name} />

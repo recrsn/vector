@@ -4,6 +4,7 @@ import type {
   Resolution,
   Scout,
   ScoutDetail,
+  ScoutWatchesView,
   ScoutNotebookRevision,
   ScoutRun,
   ScoutRunDetail,
@@ -124,6 +125,10 @@ export async function fetchScouts(): Promise<Scout[]> {
 
 export async function fetchScout(id: string): Promise<ScoutDetail> {
   return (await send<{ scout: ScoutDetail }>("GET", scoutPath(id), undefined, "Could not load this scout.")).scout;
+}
+
+export async function fetchScoutWatches(id: string): Promise<ScoutWatchesView> {
+  return send<ScoutWatchesView>("GET", `${scoutPath(id)}/watches`, undefined, "Could not load the watches.");
 }
 
 export async function createScout(input: Record<string, unknown>): Promise<Scout> {
