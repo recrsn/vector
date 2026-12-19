@@ -219,7 +219,8 @@ export function WatchCard({ watch }: { watch: ScoutWatch }) {
           </details>
         )}
         {watch.verdictMd && (
-          <div className="rounded-xl bg-muted/60 px-3 py-2">
+          <div className="grid gap-1 rounded-xl bg-muted/60 px-3 py-2">
+            <span className="text-xs text-muted-foreground">Why this verdict</span>
             <Markdown source={watch.verdictMd} className="text-sm" />
           </div>
         )}

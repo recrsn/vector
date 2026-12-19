@@ -183,8 +183,12 @@ function WatchesSummary({ scout }: { scout: ScoutDetail }) {
         <span className="text-xs text-muted-foreground">
           {open.length} open, {standing} standing signal{standing === 1 ? "" : "s"}
         </span>
-        <Link to={`/scouts/${scout.name}/watches`} className="ml-auto text-sm text-primary underline-offset-2 hover:underline">
-          All watches and signals
+        <Link
+          to={`/scouts/${scout.name}/watches`}
+          aria-label="View all watches and signals"
+          className="ml-auto shrink-0 text-sm text-primary underline-offset-2 hover:underline"
+        >
+          View all
         </Link>
       </div>
       {open.length > 0 && (
