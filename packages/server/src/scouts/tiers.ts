@@ -7,6 +7,13 @@ export function liveSignals(memory: ScoutRunMemory): ScoutSignal[] {
   );
 }
 
+const WAKES: Record<Exclude<ScoutTriggerKind, "interval">, string> = {
+  manual: "Started by hand or by an agent.",
+  event: "A Vector item woke it.",
+  webhook: "A webhook woke it.",
+  escalation: "A checker run escalated.",
+};
+
 /**
  * Pick the tier for a run. A checker run only re-reads saved recipes, so
  * anything that needs judgment goes to the analyst: a person or another
@@ -20,7 +27,7 @@ export function chooseTier(
 ): { tier: ScoutRunTier; reason: string } {
   const analyst = (reason: string) => ({ tier: "analyst" as const, reason });
   if (!scout.checkerModel) return analyst("The scout has no checker model.");
-  if (trigger.kind !== "interval") return analyst(`A ${trigger.kind} wake runs the analyst.`);
+  if (trigger.kind !== "interval") return analyst(WAKES[trigger.kind]);
   const closed = memory.watches.find((w) => w.status === "watching" && w.closesAt && Date.parse(w.closesAt) <= now.getTime());
   if (closed) return analyst(`The window of ${closed.key} closed.`);
   const signals = liveSignals(memory);
