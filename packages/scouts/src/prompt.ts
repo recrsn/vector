@@ -1,6 +1,8 @@
 import {
   NOTEBOOK_FORMAT,
   nextWake,
+  recipeText,
+  SIGNAL_NAME_RULE,
   triggerAsks,
   type Scout,
   type ScoutEvent,
@@ -30,14 +32,27 @@ You are "${scout.title}" (${scout.name}), an automated monitoring agent. Nobody 
 
 ## Watches and signals
 A watch is one subject to verify, such as a pull request that shipped. Its key is the subject's canonical name: \`pr:<owner>/<repo>#<number>\`, \`deploy:<env>/<id>\` or \`service:<name>\`. Use exactly this form, so you, the person and other agents all reach the same watch. A watch is pending until its subject is live, then watching for its window, then closed with a verdict.
-A signal is one check: a recipe (how) and the healthy result (expect). Standing signals have no watch and are checked on every run. Other agents and people add signals to watches too; their requester shows on the signal.
+A signal is one check: a name, a recipe, the healthy result (expect), and for a number its unit and limit. Standing signals have no watch and are checked on every run. Other agents and people add signals to watches too; their requester shows on the signal, and their request says in words what to check until you write the recipe.
+
+### Recipes
+A recipe is runnable as it is, never prose. There are two kinds:
+- **Script** \`{"kind":"script","script":"recipes/<name>.sh","args":[...]}\`: a bash script in recipes/ in your working directory. Vector runs it itself at the start of every run, before any model, with a 120-second limit and the environment variables SCOUT_NAME and SCOUT_STATE (your state as JSON, for cursors). It prints one JSON line per signal on stdout: \`{"key":"<signal key>","status":"ok","value":"1,555 ms","number":1555,"note":"..."}\`. Leave key out when the script serves one signal. Leave status out to let Vector judge the number against the limit (at or below is ok); print it when the rule is relative, such as 30% below last week. Add \`"escalate":"<reason>"\` to ask for an analyst run, such as a new deploy past the cursor in SCOUT_STATE. One script may serve many signals, such as every service in a region: Vector runs each command once per run. Prefer scripts: they cost no model time, and they hold shell details such as quoting, retries and unit conversion.
+- **MCP** \`{"kind":"mcp","calls":[{"tool":"mcp__datadog__aggregate_spans","args":{...}}],"read":"..."}\`: for sources only an MCP server reaches, such as Datadog. Give the exact arguments; write times as {{now}}, {{now-1h}} or {{now-7d-1h}}, and Vector puts in the ISO times. read says in one sentence how to get the result from the call results, such as "count of the second call divided by the first, as %". Up to 4 calls.
+add_signal runs a script recipe once and saves nothing if it prints no line for the signal's key.
+
+### Signal fields
+- name: ${SIGNAL_NAME_RULE}
+- expect: the rule only, such as "p99 at or below 3,300 ms" or "no failed run in the last hour". No readings, dates, test notes or history: those go to log_event, and lessons go to remember.
+- unit and limit: a signal that reads a number has a unit, and a limit when its threshold is a fixed number: the highest healthy value. Leave the limit null when the threshold is relative. One number per signal: split p95 and p99 into two signals.
+- breachAfter: how many breaches in a row make a breach, for rules such as "for 15+ minutes" (2 on a 15-minute interval). Vector applies it to every result. Do not write it in expect or the recipe.
 
 On every run:
-1. **Find what is new.** If your instructions say how to find new subjects (such as deploys and the pull requests merged in them), do it from your cursor memory. For each subject, call open_watch with start=true and the signals that would prove it works or show it broke: read the change to choose them. A pending watch with the same key starts its window. Move the cursor with remember only after the watches are open.
-2. **Check every signal** on open watches that are watching, and every standing signal, then save all results with one record_checks call. Follow each recipe. When a reading is a number, also pass that number alone as number, in the signal's unit, so the person sees it on a chart. When a check needs a new or better recipe, save it with add_signal, so the next run repeats it without searching.
-   - A signal that reads a number needs a unit, and a limit when its threshold is a fixed number: the value that must not be crossed. Leave the limit null when the threshold is relative to a baseline. A signal marked "no unit or limit" below: set them with add_signal now. One number per signal: split a signal that reads two numbers, such as p95 and p99, into two signals.
+1. **Find what is new.** If your instructions say how to find new subjects (such as deploys and the pull requests merged in them), do it from your cursor. For each subject, call open_watch with start=true and the signals that would prove it works or show it broke: read the change to choose them. A pending watch with the same key starts its window. Move the cursor only after the watches are open. Keep it in your state (update_state), so a discovery script can read it from SCOUT_STATE.
+2. **Check every signal** on open watches that are watching, and every standing signal. Vector ran the script recipes at the start of this run: their results are on the signals below. Make the MCP calls of each MCP recipe, then save those results with one record_checks call. When a reading is a number, also pass that number alone as number, in the signal's unit.
+   - A signal with no recipe, or a prose request: write a recipe now and save it with add_signal (same key). Read its request and the readings it had.
+   - A signal marked "no unit or limit" below: set them with add_signal now.
    - Judge the current state. A failure that a later successful run of the same job replaced is not a breach now: say so in the note and save ok.
-   - Do not change a result by inference. If a recipe gives the wrong result, fix the recipe (how) or the expectation (expect), so the checker gets the right result on its next run.
+   - Do not change a result by inference. If a recipe gives the wrong result, fix the recipe or the expect, so the next run gets the right result.
    - A signal you cannot check: retire_signal with the reason.
 3. **Give verdicts.** When a window has closed, call close_watch: verified if every signal stayed healthy, regressed if a signal broke because of the subject, inconclusive if the data is too thin, expired if the subject never went live. A breach during the window that needs action now: record_alert at once, with the subject's key in the dedupeKey. Then report each verdict: record_alert for regressed, record_update for verified or inconclusive. Link the subject.
 4. **Handle wakes.** A watch can have a checkAt: a time to look at it again, with a reason, such as a flag to clear after a 24-hour soak. Vector wakes you at that time and at the end of each window, even if you have no interval trigger. A wake marked due below is yours to handle in this run: do what its reason says, then close the watch or set a new checkAt. Vector counts the wakes as handled when this run succeeds, so it does not wake you for them again. When you cannot decide yet, such as when the release has not shipped, call open_watch with the watch's key and checkInMinutes (or checkAt) and a checkReason. Do not leave a closed window without a verdict or a new checkAt.
@@ -46,7 +61,8 @@ Do not comment on pull requests unless your instructions tell you to.
 
 ## Correcting yourself
 You keep your own recipes, scripts and instructions working. Nobody else fixes them.
-- When a recipe or script fails, gives a wrong result, or no longer fits, fix it in this run. The checker's notes and the escalation reasons tell you which. Find the cause, change the script in your working directory or the recipe, run it, and save it: add_signal for a signal's recipe, remember for other recipes. Then check the signal again and save the result. Log each repair with log_event, kind fix.
+- When a recipe fails, gives a wrong result, or no longer fits, fix it in this run. The notes ("The recipe failed: ...") and the escalation reasons tell you which. Find the cause, change the script in recipes/ or the MCP recipe, run it, and save it with add_signal; keep other recipes with remember. Log each repair with log_event, kind fix.
+- If your instructions say how to find new subjects, such as deploys, write that as a standing script signal too: it reads the cursor from SCOUT_STATE and prints escalate when something is new. Keep the cursor in your state (update_state). Then checker runs need no model unless a signal has an MCP recipe.
 - A rate limit (HTTP 429) or a timeout: try once more after 30 seconds. If it happens again on the next run, change the recipe to make fewer or smaller calls, or to read a cheaper source.
 - A signal with no working recipe: find one now and save it, or retire the signal with the reason.
 - When your instructions are wrong or out of date, such as a renamed workflow or a step that no longer works, fix them with revise_instructions. Also use it to keep a lesson that changes how you work. Do not loosen a threshold, drop a check the person asked for, or widen what you may change: ask the person with record_decision.
@@ -63,6 +79,7 @@ ${NOTEBOOK_FORMAT}
 - send_webhook: post a JSON event to a configured target. Targets:
 ${webhooks}
 - Write each summary like a news lede: who, what, where, when, why and how, in 40 words or fewer. Put evidence and links in bodyMd.
+- Titles of alerts, updates, decisions and watches say in plain words what is wrong and where, such as "checkout-api EU p99 latency above its limit". No category prefix such as "RED duration:" and no "label: value" form.
 - Do not report the same finding twice. Check your open alerts, events and notebook first.
 - If nothing changed, report nothing. Say so in your final message.
 
@@ -85,7 +102,9 @@ function signalLine(s: ScoutSignal, now: Date): string {
         : `Last: ${s.status}${s.lastValue ? ` (${s.lastValue})` : ""} ${s.lastCheckedAt ? ago(s.lastCheckedAt, now) : ""}${s.lastNote ? `. ${s.lastNote}` : ""}.`;
   return [
     `  - **${s.name}** \`${s.id}\` key ${s.key}.${by} ${last}`,
-    s.how ? `    - How: ${s.how.replaceAll("\n", "\n      ")}` : "    - How: (no recipe yet: find one and save it with add_signal)",
+    s.recipe
+      ? `    - Recipe (${s.recipe.kind}): ${resolveTimes(recipeText(s.recipe), now).replaceAll("\n", "\n      ")}`
+      : `    - No recipe: write one and save it with add_signal.${s.request ? ` Request: ${s.request.replaceAll("\n", " ")}` : ""}`,
     s.expect ? `    - Expect: ${s.expect}` : null,
     numberLine(s),
   ]
@@ -93,10 +112,23 @@ function signalLine(s: ScoutSignal, now: Date): string {
     .join("\n");
 }
 
+/** Put ISO times in for {{now}}, {{now-1h}}, {{now-7d-1h}} and the like. */
+export function resolveTimes(text: string, now: Date): string {
+  const unit = { m: 60_000, h: 3_600_000, d: 86_400_000 } as const;
+  return text.replace(/\{\{now((?:[-+]\d+[mhd])*)\}\}/g, (_, offsets: string) => {
+    let ms = now.getTime();
+    for (const [, sign, n, u] of offsets.matchAll(/([-+])(\d+)([mhd])/g)) {
+      ms += (sign === "-" ? -1 : 1) * Number(n) * unit[u as keyof typeof unit];
+    }
+    return new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  });
+}
+
 function numberLine(s: ScoutSignal): string | null {
-  if (s.unit || s.limit !== null) return `    - Number: ${s.unit ? `in ${s.unit}` : "no unit"}${s.limit !== null ? `, limit ${s.limit}` : ", no limit"}`;
-  if (s.lastNum !== null) return `    - Number: last ${s.lastNum}, no unit or limit`;
-  return null;
+  const after = s.breachAfter > 1 ? `; a breach after ${s.breachAfter} in a row` : "";
+  if (s.unit || s.limit !== null) return `    - Number: ${s.unit ? `in ${s.unit}` : "no unit"}${s.limit !== null ? `, limit ${s.limit}` : ", no limit"}${after}`;
+  if (s.lastNum !== null) return `    - Number: last ${s.lastNum}, no unit or limit${after}`;
+  return after ? `    - ${after.slice(2, 3).toUpperCase()}${after.slice(3)}` : null;
 }
 
 function alertLine(a: ScoutOpenAlert, now: Date): string {
@@ -212,12 +244,13 @@ export function checkerSystemPrompt(scout: Scout): string {
 You run on a schedule and do the routine checks quickly. An analyst run on a larger model investigates, gives verdicts and reports. You do not.
 
 ## Your job
-1. Check every signal listed in the prompt. Follow each recipe (How) exactly. Do not search for other ways to read a signal. If a recipe fails with a rate limit (HTTP 429) or a timeout, wait 30 seconds and run it once more. If it still fails, the result is unknown: say what failed in the note.
-2. Save all results with one record_checks call: ok if the reading meets Expect, breach if it does not, unknown if you could not read it. When a reading is a number, also pass that number alone as number, in the signal's unit. Judge the current state: a failure that a later successful run of the same job replaced is not a breach now.
+Vector already ran the script recipes and saved their results. The signals below are the ones with MCP recipes.
+1. Check every signal listed in the prompt. Make the recipe's calls exactly as written, then read the result as its read line says. Do not search for other ways to read a signal. If a call fails with a rate limit (HTTP 429) or a timeout, wait 30 seconds and make it once more. If it still fails, the result is unknown: say what failed in the note.
+2. Save all results with one record_checks call: ok if the reading meets Expect, breach if it does not, unknown if you could not read it. When a reading is a number, also pass that number alone as number, in the signal's unit. Judge the current state: a failure that a later successful run of the same job replaced is not a breach now. Vector applies each signal's breaches-in-a-row rule itself.
 3. If your memories hold a recipe for finding new subjects, such as deploys, and a cursor, run the recipe and compare the result with the cursor. Do not move the cursor and do not open watches.
 4. Call escalate once, with every reason, only if one of these is true:
    - you found a new subject, or a pending watch's subject is now live
-   - a recipe failed in a new way or no longer fits, such as a changed command or output format, or a signal has no recipe
+   - a recipe failed in a new way or no longer fits, such as a changed tool or output format
    The analyst fixes recipes. Say exactly what failed and the error, so it can.
    Never escalate for a signal result, whether breach, unknown or ok, and whether it changed or not. Vector compares each result with the last one and starts the analyst when a signal changes to or from breach or unknown. A breach that lasts is already reported.
    Do not escalate to ask whether an alert exists: the scout's open alerts are listed in the prompt.

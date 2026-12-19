@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Scout, ScoutLogEntry, ScoutRun, ScoutRunMemory, ScoutSignal } from "@vector/shared";
 import type { QueryFn, ScoutHost } from "./host.ts";
-import { checkerRunPrompt, scoutRunPrompt, scoutSystemPrompt } from "./prompt.ts";
+import { checkerRunPrompt, resolveTimes, scoutRunPrompt, scoutSystemPrompt } from "./prompt.ts";
 import { runScout } from "./runner.ts";
 import { editOnce, mergeState } from "./tools.ts";
 
@@ -236,7 +236,9 @@ describe("scoutRunPrompt", () => {
     watchId: null,
     key: "eu-p95",
     name: "EU p95",
-    how: "eu-red.sh p95",
+    recipe: { kind: "script", script: "recipes/eu-red.sh", args: ["p95"] },
+    request: "",
+    breachAfter: 2,
     expect: "below 130 ms",
     unit: null,
     limit: null,
@@ -268,7 +270,9 @@ describe("scoutRunPrompt", () => {
     expect(text).toContain("Analyst one.");
     expect(text).toContain("- **P2 firing** `red-eu`: EU p95 high. Updated 10 min ago.");
     expect(text).toContain("- 70 min ago (fix): Fixed eu-red.sh window");
-    expect(text).toContain("    - Number: last 313, no unit or limit");
+    expect(text).toContain("    - Number: last 313, no unit or limit; a breach after 2 in a row");
+    expect(text).toContain("    - Recipe (script): bash recipes/eu-red.sh p95");
+    expect(resolveTimes("from {{now-7d-1h}} to {{now}}", new Date("2026-12-19T12:00:00.500Z"))).toBe("from 2026-12-12T11:00:00Z to 2026-12-19T12:00:00Z");
     expect(checkerRunPrompt(run, memory, now)).toContain("## Your open alerts\n- **P2 firing** `red-eu`");
     expect(scoutSystemPrompt(scout)).toContain("## Correcting yourself");
   });

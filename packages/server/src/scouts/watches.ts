@@ -10,6 +10,7 @@ import {
   type ScoutMemory,
   type ScoutMemoryInput,
   type ScoutObservation,
+  type ScoutRecipe,
   type ScoutRequester,
   type ScoutRunMemory,
   type ScoutSignal,
@@ -65,8 +66,10 @@ function mapSignal(row: ScoutSignalRow): ScoutSignal {
     watchId: row.watch_id,
     key: row.key,
     name: row.name,
-    how: row.how,
+    recipe: row.recipe_json ? parse<ScoutRecipe | null>(row.recipe_json, null) : null,
+    request: row.request,
     expect: row.expect,
+    breachAfter: row.breach_after,
     unit: row.unit,
     limit: row.limit_value,
     status: row.status as ScoutSignalStatus,
@@ -329,8 +332,10 @@ export class WatchStore {
           watch_id: watchId,
           key,
           name: input.name,
-          how: input.how ?? "",
+          request: input.request ?? "",
+          recipe_json: input.recipe ? JSON.stringify(input.recipe) : null,
           expect: input.expect ?? "",
+          breach_after: input.breachAfter ?? 1,
           unit: input.unit ?? null,
           limit_value: input.limit ?? null,
           status: "new",
@@ -348,12 +353,17 @@ export class WatchStore {
       return { signal: mapSignal(row!), created: true };
     }
     const revive = existing.status === "retired" && by.kind !== "agent";
+    // The scout's own prose was a stand-in for the recipe; a request from someone else stays.
+    const ownRequest = parse<ScoutRequester>(existing.requested_by_json, { kind: "run" }).kind === "run";
+    const request = input.request ?? (input.recipe && ownRequest ? "" : undefined);
     await this.db
       .updateTable("scout_signals")
       .set({
         name: input.name,
-        ...(input.how !== undefined ? { how: input.how } : {}),
+        ...(request !== undefined ? { request } : {}),
+        ...(input.recipe !== undefined ? { recipe_json: input.recipe ? JSON.stringify(input.recipe) : null } : {}),
         ...(input.expect !== undefined ? { expect: input.expect } : {}),
+        ...(input.breachAfter !== undefined ? { breach_after: input.breachAfter } : {}),
         ...(input.unit !== undefined ? { unit: input.unit } : {}),
         ...(input.limit !== undefined ? { limit_value: input.limit } : {}),
         ...(revive ? { status: "new", last_note: null } : {}),
@@ -398,19 +408,52 @@ export class WatchStore {
     return rows.map(mapSignal);
   }
 
-  /** Save check results. All are checked first, so a bad id saves nothing. */
+  /**
+   * Save check results. All are checked first, so a bad id saves nothing.
+   * Each observation keeps the raw result. A signal with breachAfter N
+   * becomes a breach only on its Nth breach in a row; unknown results
+   * between them neither count nor break the run.
+   */
   async recordChecks(scoutId: string, runId: string | null, checks: ScoutCheckInput[]): Promise<ScoutSignal[]> {
     const ids = [...new Set(checks.map((c) => c.signalId))];
     const rows = ids.length
-      ? await this.db.selectFrom("scout_signals").select(["id", "status"]).where("scout_id", "=", scoutId).where("id", "in", ids).execute()
+      ? await this.db
+          .selectFrom("scout_signals")
+          .select(["id", "status", "breach_after"])
+          .where("scout_id", "=", scoutId)
+          .where("id", "in", ids)
+          .execute()
       : [];
     const missing = ids.filter((id) => !rows.some((r) => r.id === id));
     if (missing.length) throw new VectorError(`No signal ${missing.join(", ")} on this scout.`, "NOT_FOUND", 404);
     const retired = rows.filter((r) => r.status === "retired").map((r) => r.id);
     if (retired.length) throw new VectorError(`Signal ${retired.join(", ")} is retired. Add it again to check it.`, "RETIRED", 409);
+    const breachAfter = new Map(rows.map((r) => [r.id, r.breach_after]));
     const at = nowIso();
     await this.db.transaction().execute(async (trx) => {
       for (const check of checks) {
+        let status: string = check.status;
+        let note = check.note ?? null;
+        const needed = breachAfter.get(check.signalId) ?? 1;
+        if (check.status === "breach" && needed > 1) {
+          const earlier = await trx
+            .selectFrom("scout_observations")
+            .select("status")
+            .where("signal_id", "=", check.signalId)
+            .where("status", "!=", "unknown")
+            .orderBy("id", "desc")
+            .limit(needed - 1)
+            .execute();
+          let streak = 1;
+          for (const o of earlier) {
+            if (o.status !== "breach") break;
+            streak += 1;
+          }
+          if (streak < needed) {
+            status = "ok";
+            note = `Breach ${streak} of ${needed} in a row: not a breach yet.${note ? ` ${note}` : ""}`;
+          }
+        }
         await trx
           .insertInto("scout_observations")
           .values({
@@ -427,10 +470,10 @@ export class WatchStore {
         await trx
           .updateTable("scout_signals")
           .set({
-            status: check.status,
+            status,
             last_value: check.value ?? null,
             ...(check.number !== undefined ? { last_num: check.number } : {}),
-            last_note: check.note ?? null,
+            last_note: note,
             last_checked_at: at,
             updated_at: at,
           })

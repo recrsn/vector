@@ -1,5 +1,4 @@
 import { mkdirSync } from "node:fs";
-import { join } from "node:path";
 import {
   ListItemsInputSchema,
   RecordAlertInputSchema,
@@ -24,8 +23,9 @@ import { editOnce, type RunScoutParams, type ScoutHost, type ScoutRunOutcome } f
 import { type StoreChangeEvent, VectorError, type VectorStore } from "../store.ts";
 import { signWebhookPayload } from "../webhook.ts";
 import type { ScoutStore } from "./store.ts";
-import { chooseTier, dueWatches, holdTrigger, statusChanges } from "./tiers.ts";
-import { createCheckHost, createWatchHost } from "./watch-host.ts";
+import { checkScriptSignals, runScript, scoutWorkDir } from "./recipes.ts";
+import { chooseTier, dueWatches, holdTrigger, liveSignals, mcpOnly, statusChanges } from "./tiers.ts";
+import { createCheckHost, createWatchHost, type ScriptTester } from "./watch-host.ts";
 
 /** Runs one scout turn. Production passes `runScout` from @vector/scouts. */
 export type ScoutRunner = (params: Omit<RunScoutParams, "query">) => Promise<ScoutRunOutcome>;
@@ -295,19 +295,35 @@ export class ScoutManager {
       log.push({ at: nowIso(), ...entry });
       flushTimer ??= setTimeout(() => void flush(), LOG_FLUSH_MS);
     });
-    const memory: ScoutRunMemory = { ...(await this.scouts.watches.runMemory(scoutId)), alerts: await this.openAlerts(scout) };
+    // The snapshot before scripts run is what escalation compares against.
+    const before: ScoutRunMemory = { ...(await this.scouts.watches.runMemory(scoutId)), alerts: await this.openAlerts(scout) };
     const previousRun = await this.scouts.previousRun(scoutId, runId);
     const startedAt = nowIso();
-    const { tier, reason: why } = chooseTier(scout, run.trigger, previousRun, memory, new Date(startedAt));
+    const { tier, reason: why } = chooseTier(scout, run.trigger, previousRun, before, new Date(startedAt));
     // An analyst carries on from its own last run; checker runs in between only save checks.
     const handover = tier === "analyst" ? await this.scouts.previousRun(scoutId, runId, "analyst") : previousRun;
     // An analyst run handles the wakes that are due when it starts.
-    const woken = tier === "analyst" ? dueWatches(memory, new Date(startedAt)).map((d) => d.watch.id) : [];
-    const model = tier === "checker" && scout.checkerModel ? scout.checkerModel : scout.model;
+    const woken = tier === "analyst" ? dueWatches(before, new Date(startedAt)).map((d) => d.watch.id) : [];
+    let model: string | null = tier === "checker" && scout.checkerModel ? scout.checkerModel : scout.model;
     log.push({ at: nowIso(), type: "system", text: `${tier === "checker" ? "Checker" : "Analyst"} run on ${model}. ${why}` });
 
     await this.scouts.updateRun(runId, { status: "running", startedAt, tier, model });
     this.emit({ type: "scout.changed", scoutId, runId });
+
+    const cwd = scoutWorkDir(this.options.workDir, scout);
+    mkdirSync(cwd, { recursive: true });
+    // Vector runs script recipes itself, before any model, on every run.
+    const scripted = await checkScriptSignals(cwd, liveSignals(before), this.scriptEnv(scout), controller.signal);
+    if (scripted.checks.length) {
+      await this.scouts.watches.recordChecks(scoutId, runId, scripted.checks);
+      log.push({ at: nowIso(), type: "system", text: `Vector ran the script recipes:\n${scripted.lines.join("\n")}` });
+      this.emit({ type: "scout.changed", scoutId, runId });
+    }
+    const after: ScoutRunMemory = scripted.checks.length ? { ...(await this.scouts.watches.runMemory(scoutId)), alerts: before.alerts } : before;
+    // A checker run only needs a model for MCP recipes.
+    const memory = tier === "checker" ? mcpOnly(after) : after;
+    const needsModel = tier === "analyst" || liveSignals(memory).length > 0;
+    if (!needsModel) model = null;
 
     const timeout =
       scout.timeoutMinutes != null
@@ -318,7 +334,15 @@ export class ScoutManager {
         : null;
     let outcome: ScoutRunOutcome;
     const claudePath = this.options.resolveClaude();
-    if (!claudePath) {
+    if (!needsModel) {
+      outcome = {
+        status: controller.signal.aborted ? "cancelled" : "succeeded",
+        numTurns: 0,
+        costUsd: null,
+        resultText: scripted.lines.length ? `Vector ran ${scripted.lines.length} script checks; no model was needed.\n${scripted.lines.join("\n")}` : "Nothing to check.",
+        error: controller.signal.aborted ? String(controller.signal.reason ?? "Cancelled") : null,
+      };
+    } else if (!claudePath) {
       outcome = {
         status: "failed",
         numTurns: null,
@@ -328,8 +352,6 @@ export class ScoutManager {
       };
     } else {
       try {
-        const cwd = scout.cwd ?? join(this.options.workDir, scout.name);
-        mkdirSync(cwd, { recursive: true });
         outcome = await this.runner({
           scout,
           run,
@@ -359,6 +381,7 @@ export class ScoutManager {
     if (!(await this.scouts.findScout(scoutId))) return;
     await this.scouts.updateRun(runId, {
       status: outcome.status,
+      ...(model === null ? { model: null } : {}),
       finishedAt: nowIso(),
       numTurns: outcome.numTurns,
       costUsd: outcome.costUsd,
@@ -372,8 +395,23 @@ export class ScoutManager {
     this.emit({ type: "scout.changed", scoutId, runId });
     if (tier === "checker" && outcome.status !== "cancelled") {
       // The run is recorded; a failed escalation must not mark it failed.
-      await this.escalate(scoutId, runId, outcome, memory, escalations).catch((err) => console.error(`escalation after ${runId} failed:`, err));
+      await this.escalate(scoutId, runId, outcome, before, [...scripted.escalations, ...escalations]).catch((err) => console.error(`escalation after ${runId} failed:`, err));
     }
+  }
+
+  /** What a script recipe gets in its environment: the scout's name and JSON state, for cursors. */
+  private scriptEnv(scout: Scout): Record<string, string> {
+    return { SCOUT_NAME: scout.name, SCOUT_STATE: JSON.stringify(scout.state ?? {}) };
+  }
+
+  /** Runs a script recipe once in its scout's working directory, before the signal is saved. */
+  scriptTester(): ScriptTester {
+    return async (scoutId, recipe) => {
+      const scout = await this.scouts.getScout(scoutId);
+      const cwd = scoutWorkDir(this.options.workDir, scout);
+      mkdirSync(cwd, { recursive: true });
+      return runScript(cwd, recipe, this.scriptEnv(scout));
+    };
   }
 
   /** The scout's firing and acknowledged alerts, with the keys it gave them. */
@@ -439,7 +477,7 @@ export class ScoutManager {
     const changed = (scoutId: string) => this.emit({ type: "scout.changed", scoutId, runId });
 
     return {
-      ...createWatchHost(scouts.watches, async () => scout.id, { kind: "run", runId }, changed),
+      ...createWatchHost(scouts.watches, async () => scout.id, { kind: "run", runId }, changed, this.scriptTester()),
       ...createCheckHost(scouts.watches, scout.id, runId, changed),
       async escalate(reasons) {
         escalations.push(...reasons);

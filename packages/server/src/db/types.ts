@@ -215,8 +215,10 @@ export interface ScoutSignalsTable {
   watch_id: string | null;
   key: string;
   name: string;
-  how: string;
+  request: string;
+  recipe_json: string | null;
   expect: string;
+  breach_after: Generated<number>;
   unit: string | null;
   limit_value: number | null;
   status: string;

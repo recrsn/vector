@@ -49,13 +49,104 @@ const key = z
   .max(240)
   .describe("Canonical subject name, such as pr:org/repo#812 or deploy:prod/2026-12-19T10:00Z.");
 
+/** A script recipe's path: a file in recipes/ in the scout's working directory. */
+export const RECIPE_SCRIPT_PATH = /^recipes\/[A-Za-z0-9][A-Za-z0-9._-]*\.sh$/;
+
+export const ScriptRecipeSchema = z.object({
+  kind: z.literal("script"),
+  script: z
+    .string()
+    .regex(RECIPE_SCRIPT_PATH, "The script is recipes/<name>.sh in the scout's working directory.")
+    .describe("recipes/<name>.sh in the scout's working directory. Vector runs it with bash and reads its JSON lines."),
+  args: z.array(z.string().max(500)).max(12).default([]).describe("Arguments, such as the project and the service."),
+});
+
+export const McpCallSchema = z.object({
+  tool: z
+    .string()
+    .regex(/^mcp__[A-Za-z0-9_.-]+__[A-Za-z0-9_.-]+$/, "The tool is its full name, such as mcp__datadog__aggregate_spans.")
+    .describe("The full tool name, such as mcp__datadog__aggregate_spans."),
+  args: z
+    .record(z.string(), z.unknown())
+    .describe("The exact arguments. Times may use {{now}}, {{now-1h}} or {{now-7d-1h}} (m, h, d): Vector puts in the ISO time."),
+});
+
+export const McpRecipeSchema = z.object({
+  kind: z.literal("mcp"),
+  calls: z.array(McpCallSchema).min(1).max(4).describe("The calls, in order."),
+  read: z
+    .string()
+    .trim()
+    .min(1)
+    .max(300)
+    .describe("How to get the one result from the call results, such as: the p95 of @duration, in ns, divided by 1e6 (ms)."),
+});
+
+/**
+ * How to read a signal, precisely enough that nobody searches again: a
+ * script that Vector runs itself, or MCP calls that the checker model makes.
+ */
+export const ScoutRecipeSchema = z.discriminatedUnion("kind", [ScriptRecipeSchema, McpRecipeSchema]);
+export type ScoutRecipe = z.infer<typeof ScoutRecipeSchema>;
+
+/**
+ * One line a script recipe prints on stdout, as JSON. A script that serves
+ * many signals prints one line per signal, each with the signal's key.
+ */
+export const ScriptResultSchema = z.object({
+  key: z.string().optional(),
+  status: ScoutCheckStatusSchema.optional(),
+  value: z.string().max(2000).optional(),
+  number: z.number().finite().optional(),
+  note: z.string().max(4000).optional(),
+  /** A reason for an analyst run, such as a new deploy to watch. */
+  escalate: z.string().max(1000).optional(),
+});
+export type ScriptResult = z.infer<typeof ScriptResultSchema>;
+
+/** The recipe in one or more plain lines, for prompts and the web app. */
+export function recipeText(recipe: ScoutRecipe): string {
+  if (recipe.kind === "script") return ["bash", recipe.script, ...recipe.args.map(shellQuote)].join(" ");
+  return [...recipe.calls.map((c) => `${c.tool} ${JSON.stringify(c.args)}`), `Read: ${recipe.read}`].join("\n");
+}
+
+function shellQuote(arg: string): string {
+  return /^[A-Za-z0-9._\/:=@%+-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", "'\\''")}'`;
+}
+
+export const SIGNAL_NAME_RULE =
+  "A signal name is a few plain words, such as Checkout EU p99 latency: no colon, no category prefix such as RED duration, at most 80 characters.";
+
 export const ScoutSignalInputSchema = z.object({
   key: z.string().trim().min(1).max(120).optional().describe("Stable id within the watch. Defaults to a slug of the name."),
-  name: z.string().trim().min(1).max(240).describe("What to watch, such as Checkout 5xx rate."),
-  how: z.string().max(8000).optional().describe("The recipe: the MCP tool and arguments, command, query or URL that reads it."),
-  expect: z.string().max(2000).optional().describe("The healthy result, such as below 0.5% over 15 minutes."),
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(80, SIGNAL_NAME_RULE)
+    .refine((n) => !n.includes(":"), SIGNAL_NAME_RULE)
+    .describe("What to watch in plain words, such as Checkout 5xx rate."),
+  recipe: ScoutRecipeSchema.nullable().optional().describe("How to read it. Null clears it."),
+  request: z
+    .string()
+    .max(2000)
+    .optional()
+    .describe("What to check, in words, from someone who cannot write the recipe. The scout writes the recipe."),
+  expect: z.string().max(300).optional().describe("The healthy result as a rule only, such as below 0.5%. No readings or dates."),
   unit: z.string().trim().max(16).nullable().optional().describe("The unit of the signal's number, such as %, ms or req/s. Null clears it."),
-  limit: z.number().finite().nullable().optional().describe("The number that must not be crossed, in the unit, such as 0.5. Charts draw it. Null clears it."),
+  limit: z
+    .number()
+    .finite()
+    .nullable()
+    .optional()
+    .describe("The highest healthy number, in the unit, such as 0.5. Charts draw it. Null clears it."),
+  breachAfter: z
+    .number()
+    .int()
+    .min(1)
+    .max(12)
+    .optional()
+    .describe("How many breaches in a row make a breach, such as 2 for 'for 15+ minutes' on a 15-minute interval. Default 1."),
 });
 export type ScoutSignalInput = z.infer<typeof ScoutSignalInputSchema>;
 
@@ -141,7 +232,8 @@ export type ScoutMemoryInput = z.infer<typeof ScoutMemoryInputSchema>;
 /** A request from another agent or a person to track a signal for a subject. */
 export const ScoutTrackSignalInputSchema = z.object({
   watch: ScoutWatchInputSchema.omit({ start: true, signals: true }),
-  signal: ScoutSignalInputSchema,
+  /** Only the scout writes recipes: it runs them in its own working directory. */
+  signal: ScoutSignalInputSchema.omit({ recipe: true }),
   requestedBy: z.string().trim().min(1).max(120).describe("Who asks, such as release-bot or the PR author's agent."),
   /** Start a run now so the scout reads the request without waiting for its next wake. */
   wake: z.boolean().optional(),
@@ -165,8 +257,13 @@ export interface ScoutSignal {
   watchId: string | null;
   key: string;
   name: string;
-  how: string;
+  /** Null until the scout writes one. */
+  recipe: ScoutRecipe | null;
+  /** What someone asked for in words, or the old prose recipe. */
+  request: string;
   expect: string;
+  /** Breaches in a row that make a breach. */
+  breachAfter: number;
   /** The unit of the signal's number, such as %. */
   unit: string | null;
   /** The number that must not be crossed, in that unit. */

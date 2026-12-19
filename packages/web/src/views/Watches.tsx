@@ -1,4 +1,4 @@
-import { nextWake, type ScoutObservation, type ScoutRequester, type ScoutSignal, type ScoutWatch } from "@vector/shared";
+import { nextWake, recipeText, type ScoutObservation, type ScoutRequester, type ScoutSignal, type ScoutWatch } from "@vector/shared";
 import { Markdown } from "@vector/ui/components/Markdown.tsx";
 import { clockTime, dayLabel, timeAgo } from "@vector/ui/lib/format.ts";
 import { AlarmClock, ExternalLink } from "lucide-react";
@@ -91,16 +91,30 @@ export function SignalRow({ signal, source }: { signal: ScoutSignal; source?: st
           <span className="hidden text-xs text-muted-foreground group-open:inline">Hide</span>
         </summary>
         <dl className="grid gap-2 border-t border-dashed px-4 py-3 text-sm sm:grid-cols-[7rem_minmax(0,1fr)]">
-          <dt className="text-muted-foreground">How</dt>
-          <dd className="min-w-0">
-            {signal.how ? (
-              <pre className="overflow-x-auto rounded-lg bg-muted px-3 py-2 font-mono text-xs whitespace-pre-wrap">{signal.how}</pre>
+          <dt className="text-muted-foreground">Recipe</dt>
+          <dd className="grid min-w-0 gap-1">
+            {signal.recipe ? (
+              <>
+                <span className="text-xs text-muted-foreground">
+                  {signal.recipe.kind === "script" ? "Script: Vector runs it on every run" : "MCP calls: the checker makes them"}
+                </span>
+                <pre className="overflow-x-auto rounded-lg bg-muted px-3 py-2 font-mono text-xs whitespace-pre-wrap">{recipeText(signal.recipe)}</pre>
+              </>
             ) : (
-              <span className="text-muted-foreground">No recipe yet. The next analyst run finds one.</span>
+              <span className="text-muted-foreground">No recipe yet. The next analyst run writes one.</span>
             )}
           </dd>
+          {signal.request && (
+            <>
+              <dt className="text-muted-foreground">Asked for</dt>
+              <dd className="whitespace-pre-wrap">{signal.request}</dd>
+            </>
+          )}
           <dt className="text-muted-foreground">Healthy when</dt>
-          <dd>{signal.expect || <span className="text-muted-foreground">Not stated</span>}</dd>
+          <dd>
+            {signal.expect || <span className="text-muted-foreground">Not stated</span>}
+            {signal.breachAfter > 1 && <span className="text-muted-foreground">. A breach after {signal.breachAfter} in a row.</span>}
+          </dd>
           {signal.lastNote && (
             <>
               <dt className="text-muted-foreground">Last note</dt>

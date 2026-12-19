@@ -170,7 +170,7 @@ export class SetupManager {
       return scout;
     };
     return {
-      ...createWatchHost(scouts.watches, async () => (await need()).id, { kind: "setup" }, (scoutId) => manager.afterConfigChange(scoutId)),
+      ...createWatchHost(scouts.watches, async () => (await need()).id, { kind: "setup" }, (scoutId) => manager.afterConfigChange(scoutId), manager.scriptTester()),
       getScout: () => this.scoutOf(threadId),
       saveScout: async (input) => {
         const existing = await this.scoutOf(threadId);

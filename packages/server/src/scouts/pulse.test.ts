@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { notebookSignalIds, RecordAlertInputSchema, RecordDecisionInputSchema, ScoutInputSchema } from "@vector/shared";
 import { createDatabase, type DbContext } from "../db/client.ts";
 import { VectorStore } from "../store.ts";
-import { dayRange, scoutCharts, scoutPulses } from "./pulse.ts";
+import { historyCells, scoutCharts, scoutPulses } from "./pulse.ts";
 import { ScoutStore } from "./store.ts";
 
 const IST = 330;
@@ -27,12 +27,30 @@ describe("scout pulses", () => {
     await ctx.db.updateTable("scout_runs").set({ status, queued_at: at(when), started_at: at(when), finished_at: at(when) }).where("id", "=", r.id).execute();
   }
 
-  test("days break at the viewer's midnight", () => {
-    const { days, since } = dayRange(NOW, IST);
-    expect(days).toHaveLength(30);
-    expect(days.at(-1)).toBe("2026-12-19");
-    expect(days[0]).toBe("2026-11-20");
-    expect(since).toBe("2026-11-19T18:30:00.000Z");
+  test("history covers only the time the scout existed: hours while young, then days up to 30", () => {
+    // Created 10:40 IST: hours 10, 11 and 12 IST.
+    expect(historyCells("2026-12-19T05:10:00Z", NOW, IST)).toEqual({ unit: "hour", keys: ["2026-12-19T10", "2026-12-19T11", "2026-12-19T12"] });
+    // 30 hours old: the last 24 hours.
+    const day = historyCells("2026-12-18T00:30:00Z", NOW, IST);
+    expect(day.unit).toBe("hour");
+    expect(day.keys).toHaveLength(24);
+    expect(day.keys.at(-1)).toBe("2026-12-19T12");
+    // Three days old: a day for each day since it was created, at the viewer's midnight.
+    expect(historyCells("2026-12-16T04:00:00Z", NOW, IST)).toEqual({ unit: "day", keys: ["2026-12-16", "2026-12-17", "2026-12-18", "2026-12-19"] });
+    const old = historyCells("2026-10-01T00:00:00Z", NOW, IST);
+    expect(old.keys).toHaveLength(30);
+    expect(old.keys[0]).toBe("2026-11-20");
+  });
+
+  test("a young scout's cells are hours", async () => {
+    const scout = await scouts.createScout(ScoutInputSchema.parse({ name: "young", title: "Young", instructions: "x" }));
+    await ctx.db.updateTable("scouts").set({ created_at: at("2026-12-19T03:00:00Z") }).where("id", "=", scout.id).execute();
+    await run(scout.id, "2026-12-19T04:00:00Z", "succeeded");
+    const [pulse] = await scoutPulses(ctx.db, IST, NOW, scout.id);
+    expect(pulse!.history.unit).toBe("hour");
+    expect(pulse!.history.cells.map((c) => c.state)).toEqual(["idle", "healthy", "idle", "idle", "idle"]);
+    expect(pulse!.history.cells[0]!.start).toBe("2026-12-19T02:30:00.000Z");
+    expect(pulse!.healthyPercent).toBe(100);
   });
 
   test("each day takes its worst state: problem, then needed, then healthy, then idle", async () => {
@@ -56,11 +74,14 @@ describe("scout pulses", () => {
     await scouts.createScout(ScoutInputSchema.parse({ name: "other", title: "Other", instructions: "x" }));
     await store.recordAlert(RecordAlertInputSchema.parse({ title: "Other", summary: "s", severity: "P2", source: "scout:other", dedupeKey: "o" }));
     const [only] = await scoutPulses(ctx.db, IST, NOW, scout.id);
-    expect(only!.history.at(-1)!.alerts).toBe(1);
+    expect(only!.history.cells.at(-1)!.alerts).toBe(1);
 
     const pulse = (await scoutPulses(ctx.db, IST, NOW)).find((p) => p.scoutId === scout.id);
-    const byDay = new Map(pulse!.history.map((d) => [d.day, d]));
-    expect(byDay.get("2026-12-09")!.state).toBe("before");
+    const localDay = (start: string) => new Date(Date.parse(start) + IST * 60_000).toISOString().slice(0, 10);
+    const byDay = new Map(pulse!.history.cells.map((d) => [localDay(d.start), d]));
+    expect(pulse!.history.unit).toBe("day");
+    expect(pulse!.history.cells).toHaveLength(10);
+    expect(byDay.has("2026-12-09")).toBe(false);
     expect(byDay.get("2026-12-12")!.state).toBe("idle");
     expect(byDay.get("2026-12-15")).toMatchObject({ state: "healthy", runs: 1 });
     expect(byDay.get("2026-12-16")).toMatchObject({ state: "needed", runs: 1, failed: 1 });

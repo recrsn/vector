@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { NOTEBOOK_MAX_CHARS, ScoutInputSchema, triggerAsks, type ScoutInput } from "@vector/shared";
 import type { RunScoutParams, ScoutRunOutcome } from "@vector/scouts";
 import { createDatabase, type DbContext } from "../db/client.ts";
@@ -261,6 +264,82 @@ describe("scouts", () => {
     app.close();
   });
 
+  describe("script recipes", () => {
+    let dir: string;
+    beforeEach(() => {
+      dir = mkdtempSync(join(tmpdir(), "vector-recipes-"));
+      mkdirSync(join(dir, "recipes"));
+    });
+    afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+    const script = (name: string, body: string) => writeFileSync(join(dir, "recipes", name), body);
+    const recipe = (name: string, ...args: string[]) => ({ kind: "script" as const, script: `recipes/${name}`, args });
+
+    test("Vector runs scripts itself: a checker run with only scripts needs no model, and a breach escalates", async () => {
+      script("api.sh", `echo run >> calls\necho '{"key":"latency","value":"120 ms","number":120}'\necho '{"key":"errors","status":"ok","value":"0%"}'\n`);
+      const scout = await scouts.createScout(input({ cwd: dir, checkerModel: "claude-haiku-5-5", enabled: true, triggers: [{ kind: "interval", everyMinutes: 15 }] }));
+      const by = { kind: "setup" } as const;
+      const { signal: latency } = await scouts.watches.upsertSignal(scout.id, null, { key: "latency", name: "API p99 latency", recipe: recipe("api.sh"), unit: "ms", limit: 100 }, by);
+      const { signal: errors } = await scouts.watches.upsertSignal(scout.id, null, { key: "errors", name: "API error share", recipe: recipe("api.sh") }, by);
+      await scouts.watches.recordChecks(scout.id, null, [
+        { signalId: latency.id, status: "ok", number: 80 },
+        { signalId: errors.id, status: "ok" },
+      ]);
+
+      const { run } = await manager.dispatch(scout.id, { kind: "interval", detail: {} });
+      await manager.idle();
+      // No checker model ran; the breach started an analyst run, which saw the script results.
+      expect(calls.map((c) => c.tier)).toEqual(["analyst"]);
+      const checker = await scouts.getRunDetail(run!.id);
+      expect(checker).toMatchObject({ status: "succeeded", tier: "checker", model: null });
+      expect(checker.resultText).toContain("API p99 latency: breach (120 ms)");
+      expect(calls[0]!.run.trigger.detail.reasons).toEqual(["API p99 latency went from ok to breach (120 ms)."]);
+      expect(calls[0]!.memory.standing.find((x) => x.id === latency.id)).toMatchObject({ status: "breach", lastNum: 120 });
+      // One command serves both signals: it ran once per run.
+      expect(readFileSync(join(dir, "calls"), "utf8").trim().split("\n")).toHaveLength(2);
+    });
+
+    test("a script can ask for the analyst, and a broken script reads unknown with the error", async () => {
+      script("deploys.sh", `echo '{"status":"ok","value":"run 42","escalate":"Deploy 42 is new."}'\n`);
+      script("broken.sh", `echo "not json"; echo boom >&2; exit 3\n`);
+      const scout = await scouts.createScout(input({ cwd: dir, checkerModel: "claude-haiku-5-5", enabled: true, triggers: [{ kind: "interval", everyMinutes: 15 }] }));
+      const by = { kind: "setup" } as const;
+      const { signal: deploys } = await scouts.watches.upsertSignal(scout.id, null, { name: "New deploys", recipe: recipe("deploys.sh") }, by);
+      const { signal: broken } = await scouts.watches.upsertSignal(scout.id, null, { name: "Broken", recipe: recipe("broken.sh") }, by);
+      await scouts.watches.recordChecks(scout.id, null, [
+        { signalId: deploys.id, status: "ok" },
+        { signalId: broken.id, status: "unknown" },
+      ]);
+      await manager.dispatch(scout.id, { kind: "interval", detail: {} });
+      await manager.idle();
+      expect(calls.map((c) => c.tier)).toEqual(["analyst"]);
+      expect(calls[0]!.run.trigger.detail.reasons).toEqual(["New deploys: Deploy 42 is new."]);
+      const after = await scouts.watches.getSignal(scout.id, broken.id);
+      expect(after.status).toBe("unknown");
+      expect(after.lastNote).toContain("The recipe failed: Exit 3.");
+      expect(after.lastNote).toContain("boom");
+    });
+
+    test("add_signal runs a script once and saves nothing when it prints no result; names are plain words", async () => {
+      script("good.sh", `echo '{"value":"3","number":3}'\n`);
+      script("silent.sh", `true\n`);
+      const scout = await scouts.createScout(input({ cwd: dir }));
+      const results: unknown[] = [];
+      behavior = async ({ host }) => {
+        results.push(await host.addSignal({ name: "Queue depth", recipe: recipe("good.sh"), unit: "jobs", limit: 10 }));
+        results.push(await host.addSignal({ name: "Silent", recipe: recipe("silent.sh") }).catch((e: Error) => e.message));
+        results.push(await host.addSignal({ name: "RED duration: x", request: "p99" }).catch((e: Error) => e.message));
+        return DONE;
+      };
+      await manager.dispatch(scout.id, { kind: "manual", detail: {} });
+      await manager.idle();
+      expect(results[0]).toMatchObject({ created: true, scriptResult: { value: "3", number: 3 } });
+      expect(results[1]).toContain("Nothing was saved. Vector ran bash recipes/silent.sh for silent and got no result: Exit 0. It printed no JSON line.");
+      expect(String(results[2])).toContain("no colon");
+      expect((await scouts.watches.standingSignals(scout.id)).map((x) => x.name)).toEqual(["Queue depth"]);
+    });
+  });
+
   describe("tiers", () => {
     /** A scout with a checker model and one standing signal that last read ok. */
     async function tiered(checkerModel: string | null = "claude-haiku-5-5") {
@@ -268,7 +347,7 @@ describe("scouts", () => {
       const { signal } = await scouts.watches.upsertSignal(
         scout.id,
         null,
-        { name: "API health", how: "curl -s localhost/health", expect: "ok" },
+        { name: "API health", recipe: { kind: "mcp", calls: [{ tool: "mcp__api__health", args: {} }], read: "the status" }, expect: "ok" },
         { kind: "setup" },
       );
       await scouts.watches.recordChecks(scout.id, null, [{ signalId: signal.id, status: "ok", value: "200" }]);
@@ -517,7 +596,7 @@ describe("scouts", () => {
       const scout = await scouts.createScout(input({ checkerModel: "claude-haiku-5-5", enabled: true, triggers: [{ kind: "interval", everyMinutes: 30 }] }));
       const { watch } = await scouts.watches.openWatch(
         scout.id,
-        { key: "pr:o/r#2", start: true, windowMinutes: 60, signals: [{ name: "5xx", how: "curl", expect: "low" }] },
+        { key: "pr:o/r#2", start: true, windowMinutes: 60, signals: [{ name: "5xx", recipe: { kind: "mcp", calls: [{ tool: "mcp__api__errors", args: {} }], read: "the 5xx count" }, expect: "low" }] },
         { kind: "run" },
       );
       await scouts.watches.recordChecks(scout.id, null, [{ signalId: watch.signals[0]!.id, status: "ok" }]);

@@ -86,11 +86,11 @@ describe("watches", () => {
   test("signals upsert by key; an agent cannot revive a retired one", async () => {
     const w = scouts.watches;
     const { watch } = await w.openWatch(scoutId, { key: PR }, BOT);
-    const first = await w.upsertSignal(scoutId, PR, { name: "p99 latency", how: "query A" }, BOT);
-    const second = await w.upsertSignal(scoutId, watch.id, { name: "p99 latency", how: "query B" }, RUN);
+    const first = await w.upsertSignal(scoutId, PR, { name: "p99 latency", request: "query A" }, BOT);
+    const second = await w.upsertSignal(scoutId, watch.id, { name: "p99 latency", request: "query B" }, RUN);
     expect(second.created).toBe(false);
     expect(second.signal.id).toBe(first.signal.id);
-    expect(second.signal.how).toBe("query B");
+    expect(second.signal.request).toBe("query B");
 
     await w.retireSignal(scoutId, first.signal.id, "No metric for this service");
     expect((await w.upsertSignal(scoutId, PR, { name: "p99 latency" }, BOT)).signal.status).toBe("retired");
@@ -200,9 +200,22 @@ describe("watches", () => {
     expect(detail.scout.watches.map((x) => x.key)).toEqual([PR]);
   });
 
+  test("breachAfter needs that many breaches in a row; unknown results neither count nor break the run", async () => {
+    const w = scouts.watches;
+    const { signal } = await w.upsertSignal(scoutId, null, { name: "EU p99 latency", unit: "ms", limit: 100, breachAfter: 2 }, RUN);
+    const check = async (status: "ok" | "breach" | "unknown") => (await w.recordChecks(scoutId, null, [{ signalId: signal.id, status, number: 1 }]))[0]!;
+    expect(await check("breach")).toMatchObject({ status: "ok", lastNote: "Breach 1 of 2 in a row: not a breach yet." });
+    expect((await check("unknown")).status).toBe("unknown");
+    expect((await check("breach")).status).toBe("breach");
+    expect((await check("ok")).status).toBe("ok");
+    expect((await check("breach")).status).toBe("ok");
+    // Observations keep the raw results for charts.
+    expect((await w.observations(signal.id)).map((o) => o.status)).toEqual(["breach", "ok", "breach", "unknown", "breach"]);
+  });
+
   test("a run starts with its open watches, standing signals and memories", async () => {
     const w = scouts.watches;
-    await w.openWatch(scoutId, { key: PR, title: "#812 Retry checkout", start: true, signals: [{ name: "5xx", how: "datadog query", expect: "< 0.5%" }] }, RUN);
+    await w.openWatch(scoutId, { key: PR, title: "#812 Retry checkout", start: true, signals: [{ name: "5xx", recipe: { kind: "mcp", calls: [{ tool: "mcp__datadog__query", args: { from: "{{now-1h}}" } }], read: "the 5xx share" }, expect: "< 0.5%" }] }, RUN);
     await w.openWatch(scoutId, { key: "pr:acme/shop#900" }, BOT);
     await w.openWatch(scoutId, { key: "pr:acme/shop#700", start: true }, RUN);
     await w.closeWatch(scoutId, { watch: "pr:acme/shop#700", verdict: "verified", summaryMd: "ok" });
@@ -220,7 +233,8 @@ describe("watches", () => {
 
     const text = memoryPrompt(memory);
     expect(text).toContain("### #812 Retry checkout `pr:acme/shop#812`");
-    expect(text).toContain("How: datadog query");
+    expect(text).toContain("Recipe (mcp): mcp__datadog__query {\"from\":\"20");
+    expect(text).toContain("Read: the 5xx share");
     expect(text).toContain("Pending since");
     expect(text).toContain("**deploy-cursor** (scout");
     expect(text).not.toContain("#700");

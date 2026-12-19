@@ -1,73 +1,81 @@
-import { NotebookSignalsSchema, type ScoutChart, type ScoutChecks, type ScoutDay, type ScoutDayState, type ScoutPulse, type ScoutWatchBrief } from "@vector/shared";
+import { NotebookSignalsSchema, type ScoutChart, type ScoutChecks, type ScoutHistoryCell, type ScoutHistoryState, type ScoutPulse, type ScoutWatchBrief } from "@vector/shared";
 import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from "@vector/ui/components/ui/chart";
 import { clockTime, dayLabel } from "@vector/ui/lib/format.ts";
 import { Area, AreaChart, CartesianGrid, ReferenceLine, XAxis, YAxis } from "recharts";
 import { moment } from "./Watches.tsx";
 
-const DAY_TONE: Record<ScoutDayState, string> = {
+const CELL_TONE: Record<ScoutHistoryState, string> = {
   healthy: "bg-emerald-600 dark:bg-emerald-500",
   needed: "bg-amber-400",
   problem: "bg-destructive",
   idle: "bg-muted-foreground/15",
-  before: "border border-dashed border-muted-foreground/25",
 };
 
-const DAY_TEXT: Record<ScoutDayState, string> = {
+const CELL_TEXT: Record<ScoutHistoryState, string> = {
   healthy: "Healthy",
   needed: "Needed you",
   problem: "Problem caught",
   idle: "Did not run",
-  before: "Before the scout existed",
 };
 
 function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-/** What happened on a day, for its tooltip and screen readers. */
-function dayDetail(d: ScoutDay): string {
-  const date = new Date(`${d.day}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-  if (d.state === "before") return `${date}: before the scout existed`;
-  const parts = [
-    plural(d.runs, "run"),
-    d.failed ? `${d.failed} failed` : null,
-    d.alerts ? plural(d.alerts, "alert report") : null,
-    d.decisions ? plural(d.decisions, "decision") : null,
-    d.regressed ? plural(d.regressed, "regression") : null,
-  ].filter(Boolean);
-  return `${date}: ${DAY_TEXT[d.state].toLowerCase()}, ${parts.join(", ")}`;
+function cellWhen(c: ScoutHistoryCell, unit: "hour" | "day"): string {
+  const start = new Date(c.start);
+  if (unit === "day") return start.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return `${clockTime(c.start)} to ${clockTime(new Date(start.getTime() + 3_600_000).toISOString())}`;
 }
 
-/** One cell per day for the last 30 days, oldest on the left. */
+/** What happened in a cell, for its tooltip and screen readers. */
+function cellDetail(c: ScoutHistoryCell, unit: "hour" | "day"): string {
+  const parts = [
+    plural(c.runs, "run"),
+    c.failed ? `${c.failed} failed` : null,
+    c.alerts ? plural(c.alerts, "alert report") : null,
+    c.decisions ? plural(c.decisions, "decision") : null,
+    c.regressed ? plural(c.regressed, "regression") : null,
+  ].filter(Boolean);
+  return `${cellWhen(c, unit)}: ${CELL_TEXT[c.state].toLowerCase()}, ${parts.join(", ")}`;
+}
+
+/**
+ * One cell per hour or day since the scout was created, oldest on the
+ * left. Cells keep a steady width, so a young scout's strip is short.
+ */
 export function HistoryStrip({ pulse }: { pulse: ScoutPulse }) {
+  const { unit, cells } = pulse.history;
   const counts = { healthy: 0, needed: 0, problem: 0 };
-  for (const d of pulse.history) if (d.state in counts) counts[d.state as keyof typeof counts] += 1;
-  const label = `Last ${pulse.history.length} days: ${counts.healthy} healthy, ${counts.needed} needed you, ${counts.problem} with a problem`;
+  for (const c of cells) if (c.state in counts) counts[c.state as keyof typeof counts] += 1;
+  const span = plural(cells.length, unit);
+  const label = `Last ${span}: ${counts.healthy} healthy, ${counts.needed} needed you, ${counts.problem} with a problem`;
+  const first = cells[0];
+  const from = !first ? "" : unit === "hour" ? clockTime(first.start) : cells.length >= 30 ? "30 days ago" : cellWhen(first, "day");
   return (
     <div className="grid gap-1.5">
       <ol aria-label={label} className="flex gap-[3px]">
-        {pulse.history.map((d) => (
-          <li key={d.day} title={dayDetail(d)} aria-label={dayDetail(d)} className={`h-5 min-w-0 flex-1 rounded-[3px] sm:h-6 ${DAY_TONE[d.state]}`} />
+        {cells.map((c) => (
+          <li key={c.start} title={cellDetail(c, unit)} aria-label={cellDetail(c, unit)} className={`h-5 max-w-8 min-w-0 flex-1 rounded-[3px] sm:h-6 ${CELL_TONE[c.state]}`} />
         ))}
       </ol>
-      <div className="flex justify-between gap-3 text-xs text-muted-foreground tabular-nums">
-        <span>30 days ago</span>
-        <span>{pulse.healthyPercent === null ? "Not run yet" : `${pulse.healthyPercent}% healthy`}</span>
-        <span>Today</span>
+      <div className="flex flex-wrap gap-x-3 text-xs text-muted-foreground tabular-nums">
+        <span>{unit === "hour" ? `Hourly since ${from}` : `Daily since ${from}`}</span>
+        <span>{pulse.healthyPercent === null ? "Not run yet" : `${pulse.healthyPercent}% of ${unit === "hour" ? "hours" : "days"} healthy`}</span>
       </div>
     </div>
   );
 }
 
-/** The colours of the history strip, with the "before" state only when it shows. */
-export function HistoryLegend({ withBefore }: { withBefore: boolean }) {
-  const states: ScoutDayState[] = ["healthy", "needed", "problem", "idle", ...(withBefore ? (["before"] as const) : [])];
+/** The colours of the history strip. */
+export function HistoryLegend() {
+  const states: ScoutHistoryState[] = ["healthy", "needed", "problem", "idle"];
   return (
     <ul aria-label="History colours" className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
       {states.map((s) => (
         <li key={s} className="flex items-center gap-1.5">
-          <span className={`size-2.5 rounded-full ${DAY_TONE[s]}`} />
-          {DAY_TEXT[s]}
+          <span className={`size-2.5 rounded-full ${CELL_TONE[s]}`} />
+          {CELL_TEXT[s]}
         </li>
       ))}
     </ul>

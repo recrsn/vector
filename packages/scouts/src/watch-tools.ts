@@ -8,16 +8,39 @@ type Guard = <A>(fn: (args: A) => Promise<unknown>) => (args: A) => Promise<Tool
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 
+const recipe = z
+  .discriminatedUnion("kind", [
+    z.object({
+      kind: z.literal("script"),
+      script: z.string().describe("recipes/<name>.sh in your working directory. Vector runs it with bash and reads one JSON line per signal."),
+      args: z.array(z.string()).optional().describe("Arguments, such as the project and the service."),
+    }),
+    z.object({
+      kind: z.literal("mcp"),
+      calls: z
+        .array(
+          z.object({
+            tool: z.string().describe("The full tool name, such as mcp__datadog__aggregate_spans."),
+            args: z.record(z.string(), z.unknown()).describe("The exact arguments. Times may use {{now}}, {{now-1h}} or {{now-7d-1h}}."),
+          }),
+        )
+        .describe("1 to 4 calls, in order."),
+      read: z.string().describe("One sentence: how to get the result from the call results."),
+    }),
+  ])
+  .nullable()
+  .optional()
+  .describe("How to read it: a script Vector runs, or exact MCP calls. Null clears it.");
+
 const signal = z.object({
   key: z.string().optional().describe("Stable id within the watch, such as checkout-5xx. Defaults to a slug of the name."),
-  name: z.string().describe("What to watch, such as Checkout 5xx rate."),
-  how: z
-    .string()
-    .optional()
-    .describe("The recipe that reads it: the MCP tool and its arguments, the command, the query or the URL. Precise enough to repeat without searching."),
-  expect: z.string().optional().describe("The healthy result, such as below 0.5% over 15 minutes."),
+  name: z.string().describe("Plain words, such as Checkout 5xx rate. No colon and no category prefix such as RED duration."),
+  recipe,
+  request: z.string().optional().describe("What to check, in words, when you cannot write the recipe yet."),
+  expect: z.string().optional().describe("The healthy result as a rule only, such as below 0.5%. No readings, dates or notes."),
   unit: z.string().nullable().optional().describe("When the signal reads a number: its unit, such as %, ms or req/s."),
-  limit: z.number().nullable().optional().describe("When the signal reads a number: the value that must not be crossed, in the unit, such as 0.5. Charts draw it."),
+  limit: z.number().nullable().optional().describe("When the signal reads a number: the highest healthy value, in the unit, such as 0.5. Charts draw it."),
+  breachAfter: z.number().int().optional().describe("Breaches in a row that make a breach, such as 2 for 'for 15+ minutes' on a 15-minute interval. Default 1."),
 });
 
 const watchKey = z
@@ -65,7 +88,7 @@ export function watchTools(host: WatchHost, guard: Guard) {
     ),
     tool(
       "add_signal",
-      "Add a signal, or change the one with its key. Give a watch to tie it to that subject; leave watch out for a standing signal checked on every run. Update the recipe (how) whenever you find a better way to read it.",
+      "Add a signal, or change the one with its key. Give a watch to tie it to that subject; leave watch out for a standing signal checked on every run. A script recipe runs once before it is saved: the result shows what Vector will read, and nothing is saved if the script prints no line for the key. Rename a signal by sending its key with the new name.",
       { watch: z.string().optional().describe("Watch id or key. Leave out for a standing signal."), ...signal.shape },
       guard(async (args) => host.addSignal(args)),
       { annotations: WRITE },

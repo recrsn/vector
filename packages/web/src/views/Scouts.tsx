@@ -420,7 +420,7 @@ function ScoutPane({ scout, extras, actions }: { scout: ScoutDetail; extras: Sco
         <section aria-labelledby="scout-history" className="grid gap-3">
           <SectionHeading id="scout-history" title="History" aside="Last 30 days" />
           <HistoryStrip pulse={extras.pulse} />
-          <HistoryLegend withBefore={extras.pulse.history.some((d) => d.state === "before")} />
+          <HistoryLegend />
         </section>
       )}
 
@@ -501,7 +501,6 @@ export function ScoutsView({
   const titles = new Map(scouts.map((s) => [scoutSource(s.name), s.title]));
   const sorted = [...scouts].sort((a, b) => urgency(a, decisionsOf(a, needsYou)) - urgency(b, decisionsOf(b, needsYou)) || a.title.localeCompare(b.title));
   const sentence = statusSentence(scouts, needsYou);
-  const withBefore = [...pulses.values()].some((p) => p.history.some((d) => d.state === "before"));
   return (
     <>
       <PageHeader title="Scouts">
@@ -538,7 +537,7 @@ export function ScoutsView({
           </ol>
           {overview && (
             <div className="border-t pt-3">
-              <HistoryLegend withBefore={withBefore} />
+              <HistoryLegend />
             </div>
           )}
         </section>

@@ -544,9 +544,10 @@ const SCOUT_TOOL_DEFINITIONS = [
           type: "object",
           properties: {
             key: { type: "string", description: "Stable id within the watch. Defaults to a slug of the name." },
-            name: { type: "string", description: "What to watch, such as Checkout 5xx rate." },
-            how: { type: "string", description: "How to read it: the tool, query, command or URL." },
-            expect: { type: "string", description: "The healthy result, such as below 0.5% over 15 minutes." },
+            name: { type: "string", description: "What to watch in plain words, such as Checkout 5xx rate. No colon or category prefix. At most 80 characters." },
+            request: { type: "string", description: "What to check, in words: the service, endpoint, metric, query or log line. The scout writes the exact recipe." },
+            expect: { type: "string", description: "The healthy result as a rule, such as below 0.5%." },
+            breachAfter: { type: "integer", minimum: 1, maximum: 12, description: "Breaches in a row that make a breach, such as 2 for 'over 15 minutes'. Default 1." },
             unit: { type: "string", description: "When it reads a number: its unit, such as % or ms." },
             limit: { type: "number", description: "When it reads a number: the value that must not be crossed, in the unit." },
           },

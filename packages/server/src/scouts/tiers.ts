@@ -30,6 +30,16 @@ export function dueWatches(memory: WatchMemory, now = new Date()): { watch: Scou
   });
 }
 
+/** The memory with only the signals whose recipe needs a model: MCP calls. Vector runs scripts itself. */
+export function mcpOnly<M extends WatchMemory>(memory: M): M {
+  const keep = (s: ScoutSignal) => s.recipe?.kind === "mcp";
+  return {
+    ...memory,
+    watches: memory.watches.map((w) => ({ ...w, signals: w.signals.filter(keep) })),
+    standing: memory.standing.filter(keep),
+  };
+}
+
 const WAKES: Record<Exclude<ScoutTriggerKind, "interval">, string> = {
   manual: "Started by hand or by an agent.",
   event: "A Vector item woke it.",
@@ -61,8 +71,10 @@ export function chooseTier(
   if (due) return analyst(`A wake of ${due.watch.key} is due: ${due.wake.reason}`);
   const signals = liveSignals(memory);
   if (!signals.length) return analyst("There are no signals to check.");
-  const unready = signals.find((s) => s.status === "new" || !s.how);
-  if (unready) return analyst(`The signal ${unready.name} has no result or recipe yet.`);
+  const unready = signals.find((s) => !s.recipe);
+  if (unready) return analyst(`The signal ${unready.name} has no recipe yet.`);
+  const fresh = signals.find((s) => s.status === "new" && s.recipe?.kind !== "script");
+  if (fresh) return analyst(`The signal ${fresh.name} has no result yet.`);
   return { tier: "checker", reason: `${signals.length} signal${signals.length === 1 ? "" : "s"} to check.` };
 }
 

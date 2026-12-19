@@ -3,12 +3,43 @@ import {
   ScoutCloseWatchInputSchema,
   ScoutMemoryInputSchema,
   type ScoutRequester,
+  type ScoutRecipe,
+  type ScoutSignalInput,
   ScoutSignalInputSchema,
   ScoutWatchInputSchema,
+  type ScriptResult,
+  signalKey,
 } from "@vector/shared";
 import type { WatchHost } from "@vector/scouts";
 import { z } from "zod";
+import { lineFor, type ScriptRun } from "./recipes.ts";
 import type { WatchStore } from "./watches.ts";
+
+/** Runs a script recipe once in the scout's working directory. */
+export type ScriptTester = (scoutId: string, recipe: Extract<ScoutRecipe, { kind: "script" }>) => Promise<ScriptRun>;
+
+/**
+ * Run each script recipe once before it is saved, so only scripts that
+ * print a result line are kept. Returns each signal's line by key.
+ */
+async function testScripts(scoutId: string, signals: ScoutSignalInput[], tester?: ScriptTester): Promise<Record<string, ScriptResult>> {
+  const tested: Record<string, ScriptResult> = {};
+  if (!tester) return tested;
+  for (const signal of signals) {
+    if (signal.recipe?.kind !== "script") continue;
+    const key = signal.key ?? signalKey(signal.name);
+    const run = await tester(scoutId, signal.recipe);
+    if (run.error) throw new Error(`Nothing was saved. Vector ran ${run.command} for ${key} and got no result: ${run.error}`);
+    const line = lineFor(run, key);
+    if (!line) {
+      throw new Error(
+        `Nothing was saved. ${run.command} printed ${run.lines.length} lines but none with key ${key}. Print {"key":"${key}","status":"ok","value":"...","number":1} or a single line without a key.`,
+      );
+    }
+    tested[key] = line;
+  }
+  return tested;
+}
 
 const ListSchema = z.object({ open: z.boolean().optional() });
 const RefSchema = z.object({ watch: z.string().min(1) });
@@ -26,6 +57,7 @@ export function createWatchHost(
   scoutId: () => Promise<string>,
   by: ScoutRequester,
   changed: (scoutId: string) => Promise<void> | void,
+  testScript?: ScriptTester,
 ): WatchHost {
   const write = async <T>(fn: (id: string) => Promise<T>): Promise<T> => {
     const id = await scoutId();
@@ -36,11 +68,20 @@ export function createWatchHost(
   return {
     listWatches: async (input) => ({ watches: await watches.listWatches(await scoutId(), ListSchema.parse(input)) }),
     getWatch: async (input) => watches.getWatch(await scoutId(), RefSchema.parse(input).watch, 10),
-    openWatch: (input) => write((id) => watches.openWatch(id, ScoutWatchInputSchema.parse(input), by)),
+    openWatch: (input) =>
+      write(async (id) => {
+        const parsed = ScoutWatchInputSchema.parse(input);
+        const tested = await testScripts(id, parsed.signals ?? [], testScript);
+        const result = await watches.openWatch(id, parsed, by);
+        return Object.keys(tested).length ? { ...result, scriptResults: tested } : result;
+      }),
     addSignal: (input) =>
-      write((id) => {
+      write(async (id) => {
         const { watch, ...signal } = AddSignalSchema.parse(input);
-        return watches.upsertSignal(id, watch ?? null, signal, by);
+        const tested = await testScripts(id, [signal], testScript);
+        const result = await watches.upsertSignal(id, watch ?? null, signal, by);
+        const line = Object.values(tested)[0];
+        return line ? { ...result, scriptResult: line, note: "Vector ran the script once; the result is not saved as a check." } : result;
       }),
     retireSignal: (input) =>
       write((id) => {

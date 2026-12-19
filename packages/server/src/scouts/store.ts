@@ -359,7 +359,7 @@ export class ScoutStore {
     patch: Partial<{
       status: ScoutRunStatus;
       tier: ScoutRunTier;
-      model: string;
+      model: string | null;
       startedAt: string;
       finishedAt: string;
       numTurns: number | null;

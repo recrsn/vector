@@ -495,6 +495,26 @@ const migration012ScoutEvents: Migration = {
   },
 };
 
+/**
+ * Signals get a structured recipe (a script Vector runs, or exact MCP calls)
+ * and a breach count. The old prose recipe stays as the request, so the
+ * scout can rewrite it into a recipe.
+ */
+const migration013SignalRecipes: Migration = {
+  async up(db: Kysely<unknown>) {
+    const run = (q: string) => sql.raw(q).execute(db);
+    await run(`ALTER TABLE scout_signals RENAME COLUMN how TO request`);
+    await run(`ALTER TABLE scout_signals ADD COLUMN recipe_json TEXT`);
+    await run(`ALTER TABLE scout_signals ADD COLUMN breach_after INTEGER NOT NULL DEFAULT 1`);
+  },
+  async down(db: Kysely<unknown>) {
+    const run = (q: string) => sql.raw(q).execute(db);
+    await run(`ALTER TABLE scout_signals DROP COLUMN breach_after`);
+    await run(`ALTER TABLE scout_signals DROP COLUMN recipe_json`);
+    await run(`ALTER TABLE scout_signals RENAME COLUMN request TO how`);
+  },
+};
+
 const migration011SignalNumbers: Migration = {
   async up(db: Kysely<unknown>) {
     const run = (q: string) => sql.raw(q).execute(db);
@@ -625,6 +645,7 @@ export const vectorMigrationProvider: MigrationProvider = {
       "010_watch_wakes": migration010WatchWakes,
       "011_signal_numbers": migration011SignalNumbers,
       "012_scout_events": migration012ScoutEvents,
+      "013_signal_recipes": migration013SignalRecipes,
     };
   },
 };

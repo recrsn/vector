@@ -273,12 +273,13 @@ export interface ScoutDetail extends Scout {
  * (it ran), then idle (it did not run). Days before the scout existed are
  * "before".
  */
-export type ScoutDayState = "problem" | "needed" | "healthy" | "idle" | "before";
+export type ScoutHistoryState = "problem" | "needed" | "healthy" | "idle";
 
-export interface ScoutDay {
-  /** YYYY-MM-DD. */
-  day: string;
-  state: ScoutDayState;
+/** One hour or one day of a scout's history. */
+export interface ScoutHistoryCell {
+  /** The instant the cell starts. */
+  start: string;
+  state: ScoutHistoryState;
   runs: number;
   failed: number;
   /** Alert reports in a firing state. */
@@ -308,9 +309,12 @@ export interface ScoutWatchBrief {
 
 export interface ScoutPulse {
   scoutId: string;
-  /** Oldest first, one per day. */
-  history: ScoutDay[];
-  /** Healthy days over days it ran; null before it ran. */
+  /**
+   * Only the time the scout existed, oldest first: one cell per hour for a
+   * scout less than two days old (up to 24), else one per day (up to 30).
+   */
+  history: { unit: "hour" | "day"; cells: ScoutHistoryCell[] };
+  /** Healthy cells over cells it ran in; null before it ran. */
   healthyPercent: number | null;
   /** Standing signals only. */
   standing: ScoutChecks;

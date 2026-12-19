@@ -3,8 +3,8 @@ import {
   scoutSource,
   type ScoutChart,
   type ScoutChecks,
-  type ScoutDay,
-  type ScoutDayState,
+  type ScoutHistoryCell,
+  type ScoutHistoryState,
   type ScoutPulse,
   type ScoutSignal,
   type ScoutWatchBrief,
@@ -12,30 +12,49 @@ import {
 import { type Kysely, sql } from "kysely";
 import type { Database } from "../db/types.ts";
 
+const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
 export const HISTORY_DAYS = 30;
+export const HISTORY_HOURS = 24;
+/** A scout younger than this shows hours, not days. */
+const HOURLY_AGE_MS = 2 * DAY_MS;
 
-/** YYYY-MM-DD of an instant, in a zone `tz` minutes east of UTC. */
-function localDay(at: string | number, tz: number): string {
+type Unit = "hour" | "day";
+type Counts = Omit<ScoutHistoryCell, "state" | "start">;
+
+/** The cell key of an instant: YYYY-MM-DDTHH or YYYY-MM-DD, in a zone `tz` minutes east of UTC. */
+function cellKey(at: string | number, tz: number, unit: Unit): string {
   const ms = typeof at === "number" ? at : Date.parse(at);
-  return new Date(ms + tz * 60_000).toISOString().slice(0, 10);
+  return new Date(ms + tz * 60_000).toISOString().slice(0, unit === "hour" ? 13 : 10);
 }
 
-/** The last `days` local days, oldest first, and the instant the first one starts. */
-export function dayRange(now: number, tz: number, days = HISTORY_DAYS): { days: string[]; since: string } {
-  const today = localDay(now, tz);
-  const first = Date.parse(`${today}T00:00:00Z`) - (days - 1) * DAY_MS;
-  return {
-    days: Array.from({ length: days }, (_, i) => new Date(first + i * DAY_MS).toISOString().slice(0, 10)),
-    since: new Date(first - tz * 60_000).toISOString(),
-  };
+/** The instant a cell key starts. */
+function keyStart(key: string, tz: number): number {
+  return Date.parse(key.length === 10 ? `${key}T00:00:00Z` : `${key}:00:00Z`) - tz * 60_000;
 }
 
-function dayState(d: Omit<ScoutDay, "state" | "day">, before: boolean): ScoutDayState {
-  if (d.alerts || d.regressed) return "problem";
-  if (d.decisions || d.failed) return "needed";
-  if (d.runs) return "healthy";
-  return before ? "before" : "idle";
+/**
+ * The cells a scout has history for, oldest first: hours for a scout less
+ * than two days old, else days, from its creation, at most 24 or 30.
+ */
+export function historyCells(createdAt: string, now: number, tz: number): { unit: Unit; keys: string[] } {
+  const created = Date.parse(createdAt);
+  const unit: Unit = now - created < HOURLY_AGE_MS ? "hour" : "day";
+  const step = unit === "hour" ? HOUR_MS : DAY_MS;
+  const max = unit === "hour" ? HISTORY_HOURS : HISTORY_DAYS;
+  const last = keyStart(cellKey(now, tz, unit), tz);
+  const first = Math.min(last, Math.max(keyStart(cellKey(created, tz, unit), tz), last - (max - 1) * step));
+  const keys: string[] = [];
+  // Days step by calendar day in the viewer's zone; it has no daylight saving in its offset.
+  for (let t = first; t <= last; t += step) keys.push(cellKey(t, tz, unit));
+  return { unit, keys };
+}
+
+function cellState(c: Counts): ScoutHistoryState {
+  if (c.alerts || c.regressed) return "problem";
+  if (c.decisions || c.failed) return "needed";
+  if (c.runs) return "healthy";
+  return "idle";
 }
 
 const emptyChecks = (): ScoutChecks => ({ ok: 0, breach: 0, unknown: 0, fresh: 0 });
@@ -48,12 +67,11 @@ function count(checks: ScoutChecks, status: string, n: number): void {
 }
 
 /**
- * Each scout's last 30 days and its signals at a glance, in a few grouped
+ * Each scout's history and its signals at a glance, in a few grouped
  * queries for all scouts at once. `tz` is the viewer's offset in minutes
- * east of UTC, so days break at their midnight.
+ * east of UTC, so cells break at their hour and midnight.
  */
 export async function scoutPulses(db: Kysely<Database>, tz: number, now = Date.now(), only?: string): Promise<ScoutPulse[]> {
-  const { days, since } = dayRange(now, tz);
   const mod = `${tz >= 0 ? "+" : ""}${tz} minutes`;
   let scoutQuery = db.selectFrom("scouts").select(["id", "name", "created_at"]).orderBy("name");
   if (only) scoutQuery = scoutQuery.where("id", "=", only);
@@ -61,57 +79,63 @@ export async function scoutPulses(db: Kysely<Database>, tz: number, now = Date.n
   if (!scouts.length) return [];
   const ids = scouts.map((s) => s.id);
   const bySource = new Map(scouts.map((s) => [scoutSource(s.name), s.id]));
+  const layout = new Map(scouts.map((s) => [s.id, historyCells(s.created_at, now, tz)]));
+  const since = new Date(Math.min(...[...layout.values()].map((l) => keyStart(l.keys[0]!, tz)))).toISOString();
 
-  const runs = await sql<{ scout_id: string; day: string; runs: number; failed: number }>`
-    select scout_id, date(coalesce(started_at, queued_at), ${mod}) as day, count(*) as runs,
+  // Grouped by local hour; each scout folds hours into its own cells.
+  const runs = await sql<{ scout_id: string; hour: string; runs: number; failed: number }>`
+    select scout_id, strftime('%Y-%m-%dT%H', coalesce(started_at, queued_at), ${mod}) as hour, count(*) as runs,
       sum(case when status in ('failed', 'interrupted') then 1 else 0 end) as failed
     from scout_runs
     where coalesce(started_at, queued_at) >= ${since} and status in ('succeeded', 'failed', 'interrupted')
     group by 1, 2`.execute(db);
-  const decisions = await sql<{ source: string; day: string; n: number }>`
-    select source, date(created_at, ${mod}) as day, count(*) as n
+  const decisions = await sql<{ source: string; hour: string; n: number }>`
+    select source, strftime('%Y-%m-%dT%H', created_at, ${mod}) as hour, count(*) as n
     from decisions where source like 'scout:%' and created_at >= ${since}
     group by 1, 2`.execute(db);
-  const regressed = await sql<{ scout_id: string; day: string; n: number }>`
-    select scout_id, date(closed_at, ${mod}) as day, count(*) as n
+  const regressed = await sql<{ scout_id: string; hour: string; n: number }>`
+    select scout_id, strftime('%Y-%m-%dT%H', closed_at, ${mod}) as hour, count(*) as n
     from scout_watches where status = 'regressed' and closed_at >= ${since}
     group by 1, 2`.execute(db);
-  // A firing entry folds in repeat reports up to last_at, so it covers each day between.
+  // A firing entry folds in repeat reports up to last_at, so it covers each cell between.
   const firing = await sql<{ source: string; created_at: string; last_at: string }>`
     select a.source as source, e.created_at as created_at, e.last_at as last_at
     from alert_timeline_entries e join alerts a on a.id = e.alert_id
     where a.source like 'scout:%' and e.state = 'firing' and e.last_at >= ${since}`.execute(db);
 
-  const table = new Map<string, Map<string, Omit<ScoutDay, "state" | "day">>>();
-  const cell = (scoutId: string | undefined, day: string) => {
+  const table = new Map<string, Map<string, Counts>>();
+  const cell = (scoutId: string | undefined, key: string) => {
     if (!scoutId) return null;
+    const unit = layout.get(scoutId)!.unit;
+    const k = unit === "hour" ? key : key.slice(0, 10);
     let row = table.get(scoutId);
     if (!row) table.set(scoutId, (row = new Map()));
-    let c = row.get(day);
-    if (!c) row.set(day, (c = { runs: 0, failed: 0, alerts: 0, decisions: 0, regressed: 0 }));
+    let c = row.get(k);
+    if (!c) row.set(k, (c = { runs: 0, failed: 0, alerts: 0, decisions: 0, regressed: 0 }));
     return c;
   };
   for (const r of runs.rows) {
-    const c = cell(r.scout_id, r.day);
+    const c = cell(r.scout_id, r.hour);
     if (c) {
       c.runs += Number(r.runs);
       c.failed += Number(r.failed);
     }
   }
   for (const r of decisions.rows) {
-    const c = cell(bySource.get(r.source), r.day);
+    const c = cell(bySource.get(r.source), r.hour);
     if (c) c.decisions += Number(r.n);
   }
   for (const r of regressed.rows) {
-    const c = cell(r.scout_id, r.day);
+    const c = cell(r.scout_id, r.hour);
     if (c) c.regressed += Number(r.n);
   }
   for (const r of firing.rows) {
     const scoutId = bySource.get(r.source);
     if (!scoutId) continue;
-    const from = localDay(r.created_at < since ? since : r.created_at, tz);
-    const to = localDay(r.last_at, tz);
-    for (const day of days) if (day >= from && day <= to) cell(scoutId, day)!.alerts += 1;
+    const { unit, keys } = layout.get(scoutId)!;
+    const from = cellKey(r.created_at, tz, unit);
+    const to = cellKey(r.last_at, tz, unit);
+    for (const key of keys) if (key >= from && key <= to) cell(scoutId, key)!.alerts += 1;
   }
 
   const standing = await db
@@ -138,13 +162,13 @@ export async function scoutPulses(db: Kysely<Database>, tz: number, now = Date.n
     : [];
 
   return scouts.map((s) => {
-    const created = localDay(s.created_at, tz);
+    const { unit, keys } = layout.get(s.id)!;
     const row = table.get(s.id);
-    const history = days.map((day): ScoutDay => {
-      const c = row?.get(day) ?? { runs: 0, failed: 0, alerts: 0, decisions: 0, regressed: 0 };
-      return { day, ...c, state: dayState(c, day < created) };
+    const cells = keys.map((key): ScoutHistoryCell => {
+      const c = row?.get(key) ?? { runs: 0, failed: 0, alerts: 0, decisions: 0, regressed: 0 };
+      return { start: new Date(keyStart(key, tz)).toISOString(), ...c, state: cellState(c) };
     });
-    const ran = history.filter((d) => d.runs > 0);
+    const ran = cells.filter((d) => d.runs > 0);
     const checks = emptyChecks();
     for (const r of standing) if (r.scout_id === s.id) count(checks, r.status, Number(r.n));
     const watches = open
@@ -156,7 +180,7 @@ export async function scoutPulses(db: Kysely<Database>, tz: number, now = Date.n
       });
     return {
       scoutId: s.id,
-      history,
+      history: { unit, cells },
       healthyPercent: ran.length ? Math.round((ran.filter((d) => d.state === "healthy").length / ran.length) * 1000) / 10 : null,
       standing: checks,
       watches,
