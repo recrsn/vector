@@ -41,7 +41,7 @@ export function watchTools(host: WatchHost, guard: Guard) {
     ),
     tool(
       "open_watch",
-      "Watch a subject, such as a pull request that shipped. Creates the watch, or returns the one with this key and adds the signals to it. start=true starts its window now: use it when the subject is live, such as when its deploy finished. Without start, a new watch waits as pending.",
+      "Watch a subject, such as a pull request that shipped. Creates the watch, or returns the one with this key and adds the signals to it. start=true starts its window now: use it when the subject is live, such as when its deploy finished. Without start, a new watch waits as pending. checkAt or checkInMinutes, with checkReason, sets when Vector wakes you to look at it again; checkAt null clears it.",
       {
         key: watchKey,
         title: z.string().optional().describe("What the person reads, such as #812 Faster checkout retries."),
@@ -49,6 +49,13 @@ export function watchTools(host: WatchHost, guard: Guard) {
         detailsMd: z.string().optional().describe("What changed and why it needs watching."),
         windowMinutes: z.number().int().min(1).optional().describe("How long to watch once started. Default 120."),
         start: z.boolean().optional(),
+        checkAt: z
+          .string()
+          .nullable()
+          .optional()
+          .describe("ISO 8601 time with offset, such as 2026-12-20T10:00:00+05:30, to look at this watch again. Null clears it."),
+        checkInMinutes: z.number().int().min(1).optional().describe("Look again this many minutes from now. Use it instead of checkAt."),
+        checkReason: z.string().optional().describe("What to look at then, such as Confirm the 24-hour soak is clean and close the watch."),
         signals: z.array(signal).optional(),
       },
       guard(async (args) => host.openWatch(args)),

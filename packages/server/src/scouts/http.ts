@@ -148,6 +148,11 @@ export async function handleScoutApi(
     return Response.json(res, { status: res.run ? 202 : 200 });
   }
 
+  if (rest === "watches" && req.method === "GET") {
+    const scout = await store.getScout(id);
+    return Response.json(await store.watches.watchesView(scout.id));
+  }
+
   if (rest === "signals" && req.method === "POST") {
     const input = ScoutTrackSignalInputSchema.parse(await req.json());
     const res = await trackSignal(services, id, input, "agent");

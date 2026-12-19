@@ -1,4 +1,15 @@
-import type { Scout, ScoutRun, ScoutRunMemory, ScoutRunTier, ScoutRunTrigger, ScoutSignal, ScoutTriggerKind } from "@vector/shared";
+import {
+  nextWake,
+  type Scout,
+  type ScoutRun,
+  type ScoutRunMemory,
+  type ScoutRunTier,
+  type ScoutRunTrigger,
+  type ScoutSignal,
+  type ScoutTriggerKind,
+  type ScoutWake,
+  type ScoutWatch,
+} from "@vector/shared";
 
 /** The signals a run checks: those on watches in their window, and standing ones. */
 export function liveSignals(memory: ScoutRunMemory): ScoutSignal[] {
@@ -7,19 +18,29 @@ export function liveSignals(memory: ScoutRunMemory): ScoutSignal[] {
   );
 }
 
+/** Open watches whose wake has come: a checkAt or the end of a window that no analyst run has seen. */
+export function dueWatches(memory: ScoutRunMemory, now = new Date()): { watch: ScoutWatch; wake: ScoutWake }[] {
+  return memory.watches.flatMap((watch) => {
+    const wake = nextWake(watch, now);
+    return wake?.due ? [{ watch, wake }] : [];
+  });
+}
+
 const WAKES: Record<Exclude<ScoutTriggerKind, "interval">, string> = {
   manual: "Started by hand or by an agent.",
   event: "A Vector item woke it.",
   webhook: "A webhook woke it.",
   escalation: "A checker run escalated.",
+  scheduled: "A watch's wake is due.",
 };
 
 /**
  * Pick the tier for a run. A checker run only re-reads saved recipes, so
  * anything that needs judgment goes to the analyst: a person or another
- * agent asked, a window closed, or a signal has no recipe yet. The analyst
- * also runs after any run that did not succeed: a checker only escalates on
- * a change, so a lost analyst run would leave a lasting breach unreported.
+ * agent asked, a watch's wake is due (its checkAt or the end of its window),
+ * or a signal has no recipe yet. The analyst also runs after any run that
+ * did not succeed: a checker only escalates on a change, so a lost analyst
+ * run would leave a lasting breach unreported.
  */
 export function chooseTier(
   scout: Scout,
@@ -32,8 +53,8 @@ export function chooseTier(
   if (!scout.checkerModel) return analyst("The scout has no checker model.");
   if (trigger.kind !== "interval") return analyst(WAKES[trigger.kind]);
   if (previousRun && previousRun.status !== "succeeded") return analyst(`The last run ended ${previousRun.status}.`);
-  const closed = memory.watches.find((w) => w.status === "watching" && w.closesAt && Date.parse(w.closesAt) <= now.getTime());
-  if (closed) return analyst(`The window of ${closed.key} closed.`);
+  const [due] = dueWatches(memory, now);
+  if (due) return analyst(`A wake of ${due.watch.key} is due: ${due.wake.reason}`);
   const signals = liveSignals(memory);
   if (!signals.length) return analyst("There are no signals to check.");
   const unready = signals.find((s) => s.status === "new" || !s.how);
@@ -65,7 +86,7 @@ export function statusChanges(before: ScoutRunMemory, after: ScoutRunMemory): st
  * When a busy scout gets a second trigger, the one that ranks higher waits
  * for the next run. An escalation must not give way to a routine interval.
  */
-const TRIGGER_RANK: Record<ScoutTriggerKind, number> = { interval: 0, event: 1, webhook: 1, manual: 1, escalation: 2 };
+const TRIGGER_RANK: Record<ScoutTriggerKind, number> = { interval: 0, event: 1, webhook: 1, manual: 1, scheduled: 1, escalation: 2 };
 
 export function outranks(next: ScoutRunTrigger, held: ScoutRunTrigger | undefined): boolean {
   return !held || TRIGGER_RANK[next.kind] >= TRIGGER_RANK[held.kind];

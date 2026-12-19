@@ -347,4 +347,162 @@ describe("scouts", () => {
       expect(calls.map((c) => c.run.trigger.kind)).toEqual(["manual", "escalation"]);
     });
   });
+
+  describe("wakes", () => {
+    const past = () => new Date(Date.now() - 60_000).toISOString();
+    /** Move a watch's checkAt into the past, as if its time had come. */
+    async function overdue(watchId: string) {
+      await ctx.db.updateTable("scout_watches").set({ check_at: past() }).where("id", "=", watchId).execute();
+    }
+    async function wakeable() {
+      const scout = await scouts.createScout(input({ enabled: true, triggers: [] }));
+      const { watch } = await scouts.watches.openWatch(
+        scout.id,
+        { key: "pr:o/r#1", checkInMinutes: 60, checkReason: "Clear the flag after the soak." },
+        { kind: "agent", name: "release-bot" },
+      );
+      return { scout, watch };
+    }
+
+    test("a scout with no interval trigger wakes once when a watch's checkAt comes", async () => {
+      const { scout, watch } = await wakeable();
+      expect(watch.checkReason).toBe("Clear the flag after the soak.");
+      expect((await scouts.getScout(scout.id)).nextWakeAt).toBe(watch.checkAt);
+      await manager.tick();
+      await manager.idle();
+      expect(calls).toHaveLength(0);
+
+      await overdue(watch.id);
+      await manager.tick();
+      await manager.idle();
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.tier).toBe("analyst");
+      expect(calls[0]!.run.trigger).toMatchObject({
+        kind: "scheduled",
+        detail: { watches: [{ key: "pr:o/r#1", reason: "Clear the flag after the soak." }] },
+      });
+
+      await manager.tick();
+      await manager.idle();
+      expect(calls).toHaveLength(1);
+      const after = await scouts.watches.getWatch(scout.id, watch.id);
+      expect(after.wakeHandledAt).toBe(calls[0]!.run.startedAt ?? (await scouts.getRun(calls[0]!.run.id)).startedAt);
+      expect((await scouts.getScout(scout.id)).nextWakeAt).toBeNull();
+    });
+
+    test("a run woken for a watch that fails retries in 15 minutes, not on every tick", async () => {
+      const { scout, watch } = await wakeable();
+      behavior = async () => ({ ...DONE, status: "failed", error: "boom" });
+      await overdue(watch.id);
+      await manager.tick();
+      await manager.idle();
+      await manager.tick();
+      await manager.idle();
+      expect(calls).toHaveLength(1);
+      const after = await scouts.watches.getWatch(scout.id, watch.id);
+      const minutes = (Date.parse(after.checkAt!) - Date.now()) / 60_000;
+      expect(minutes).toBeGreaterThan(14);
+      expect(minutes).toBeLessThanOrEqual(15);
+      expect(after.checkReason).toBe("Clear the flag after the soak.");
+    });
+
+    test("a run that throws before it starts does not restart on every tick", async () => {
+      const { scout, watch } = await wakeable();
+      await scouts.updateScout(scout.id, { cwd: "/dev/null/nope" });
+      await overdue(watch.id);
+      await manager.tick();
+      await manager.idle();
+      await manager.tick();
+      await manager.idle();
+      const runs = await scouts.listRuns(scout.id, 5);
+      expect(runs.map((r) => r.status)).toEqual(["failed"]);
+      expect(Date.parse((await scouts.watches.getWatch(scout.id, watch.id)).checkAt!)).toBeGreaterThan(Date.now() + 14 * 60_000);
+    });
+
+    test("a wake that comes due during a run starts one run after it", async () => {
+      const { scout, watch } = await wakeable();
+      let first = true;
+      behavior = async () => {
+        if (first) {
+          first = false;
+          await overdue(watch.id);
+          await manager.tick();
+          await manager.tick();
+        }
+        return DONE;
+      };
+      await manager.dispatch(scout.id, { kind: "manual", detail: {} });
+      await manager.idle();
+      expect(calls.map((c) => c.run.trigger.kind)).toEqual(["manual", "scheduled"]);
+      await manager.tick();
+      await manager.idle();
+      expect(calls).toHaveLength(2);
+    });
+
+    test("a wake an earlier analyst run handled does not start its held follow-up", async () => {
+      const { scout, watch } = await wakeable();
+      await overdue(watch.id);
+      let first = true;
+      behavior = async () => {
+        if (first) {
+          first = false;
+          // Held while busy; the running analyst saw the wake, so it is handled by the time this would run.
+          await manager.tick();
+        }
+        return DONE;
+      };
+      await manager.dispatch(scout.id, { kind: "manual", detail: {} });
+      await manager.idle();
+      expect(calls.map((c) => c.run.trigger.kind)).toEqual(["manual"]);
+    });
+
+    test("the end of a window wakes the scout, and a due wake turns an interval wake into an analyst run", async () => {
+      const scout = await scouts.createScout(input({ checkerModel: "claude-haiku-5-5", enabled: true, triggers: [{ kind: "interval", everyMinutes: 30 }] }));
+      const { watch } = await scouts.watches.openWatch(
+        scout.id,
+        { key: "pr:o/r#2", start: true, windowMinutes: 60, signals: [{ name: "5xx", how: "curl", expect: "low" }] },
+        { kind: "run" },
+      );
+      await scouts.watches.recordChecks(scout.id, null, [{ signalId: watch.signals[0]!.id, status: "ok" }]);
+      await ctx.db.updateTable("scout_watches").set({ closes_at: past() }).where("id", "=", watch.id).execute();
+      await manager.dispatch(scout.id, { kind: "interval", detail: {} });
+      await manager.idle();
+      expect(calls.map((c) => c.tier)).toEqual(["analyst"]);
+      // Handled: the next interval wake is a routine check again.
+      await manager.dispatch(scout.id, { kind: "interval", detail: {} });
+      await manager.idle();
+      expect(calls.map((c) => c.tier)).toEqual(["analyst", "checker"]);
+    });
+
+    test("an overdue wake fires once after a restart", async () => {
+      const { watch } = await wakeable();
+      await overdue(watch.id);
+      await manager.close();
+      manager = new ScoutManager(
+        store,
+        scouts,
+        async (p) => {
+          calls.push(p);
+          return behavior(p);
+        },
+        { resolveClaude: () => "/usr/local/bin/claude", workDir: "/tmp/vector-scout-tests", tickMs: 60_000 },
+      );
+      await manager.start();
+      await manager.tick();
+      await manager.idle();
+      await manager.tick();
+      await manager.idle();
+      expect(calls.map((c) => c.run.trigger.kind)).toEqual(["scheduled"]);
+    });
+
+    test("checkAt null clears a wake, and closing a watch clears it too", async () => {
+      const { scout, watch } = await wakeable();
+      const cleared = await scouts.watches.openWatch(scout.id, { key: watch.key, checkAt: null }, { kind: "run" });
+      expect(cleared.watch).toMatchObject({ checkAt: null, checkReason: null });
+      await scouts.watches.openWatch(scout.id, { key: watch.key, checkInMinutes: 5 }, { kind: "run" });
+      const closed = await scouts.watches.closeWatch(scout.id, { watch: watch.key, verdict: "verified", summaryMd: "Clean." });
+      expect(closed.checkAt).toBeNull();
+      expect(await scouts.getScout(scout.id)).toMatchObject({ openWatches: 0, nextWakeAt: null });
+    });
+  });
 });

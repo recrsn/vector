@@ -13,7 +13,9 @@ import {
   type ScoutSignalStatus,
   type ScoutWatch,
   type ScoutWatchInput,
+  type ScoutWake,
   type ScoutWatchStatus,
+  nextWake,
   signalKey,
 } from "@vector/shared";
 import { type Kysely, sql } from "kysely";
@@ -71,6 +73,9 @@ function mapWatch(row: ScoutWatchRow, signals: ScoutSignal[]): ScoutWatch {
     closesAt: row.closes_at,
     closedAt: row.closed_at,
     verdictMd: row.verdict_md,
+    checkAt: row.check_at,
+    checkReason: row.check_reason,
+    wakeHandledAt: row.wake_handled_at,
     createdBy: parse(row.created_by_json, { kind: "run" }),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -93,6 +98,23 @@ function describeRequester(by: ScoutRequester): string {
   if (by.kind === "run") return by.runId ? `run ${by.runId}` : "a run";
   if (by.kind === "setup") return "the setup thread";
   return by.name ? `${by.kind} ${by.name}` : by.kind;
+}
+
+/** How long Vector waits before it wakes a scout again after a run woken for a watch did not succeed. */
+export const WAKE_RETRY_MINUTES = 15;
+
+/**
+ * The check time an input asks for: undefined leaves it, null clears it. A
+ * time in the past means now.
+ */
+function requestedCheck(input: ScoutWatchInput, now: string): { at: string; reason: string | null } | null | undefined {
+  if (input.checkInMinutes !== undefined) {
+    return { at: new Date(Date.parse(now) + input.checkInMinutes * 60_000).toISOString(), reason: input.checkReason ?? null };
+  }
+  if (input.checkAt === null) return null;
+  if (input.checkAt === undefined) return undefined;
+  const at = Math.max(Date.parse(input.checkAt), Date.parse(now));
+  return { at: new Date(at).toISOString(), reason: input.checkReason ?? null };
 }
 
 /**
@@ -192,6 +214,7 @@ export class WatchStore {
       id = makeId("wch");
       const windowMinutes = input.windowMinutes ?? DEFAULT_WATCH_WINDOW_MINUTES;
       started = input.start === true;
+      const check = requestedCheck(input, now);
       await this.db
         .insertInto("scout_watches")
         .values({
@@ -207,6 +230,9 @@ export class WatchStore {
           closes_at: started ? new Date(Date.parse(now) + windowMinutes * 60_000).toISOString() : null,
           closed_at: null,
           verdict_md: null,
+          check_at: check?.at ?? null,
+          check_reason: check ? check.reason : null,
+          wake_handled_at: null,
           created_by_json: JSON.stringify(by),
           created_at: now,
           updated_at: now,
@@ -218,12 +244,16 @@ export class WatchStore {
       id = existing.id;
       const windowMinutes = input.windowMinutes ?? existing.window_minutes;
       started = input.start === true && existing.status === "pending";
+      const check = requestedCheck(input, now);
       await this.db
         .updateTable("scout_watches")
         .set({
           ...(input.title ? { title: input.title } : {}),
           ...(input.url ? { url: input.url } : {}),
           ...(input.detailsMd ? { details_md: input.detailsMd } : {}),
+          ...(check === null ? { check_at: null, check_reason: null } : {}),
+          ...(check ? { check_at: check.at, check_reason: check.reason } : {}),
+          ...(check === undefined && input.checkReason ? { check_reason: input.checkReason } : {}),
           window_minutes: windowMinutes,
           ...(started
             ? {
@@ -394,6 +424,105 @@ export class WatchStore {
     return rows.map((r) => ({ at: r.at, status: r.status as ScoutObservation["status"], value: r.value, note: r.note, runId: r.run_id }));
   }
 
+  /** The latest results of many signals, newest first, in one query. */
+  async observationsFor(signalIds: string[], limit = 20): Promise<Map<string, ScoutObservation[]>> {
+    const bySignal = new Map<string, ScoutObservation[]>();
+    if (!signalIds.length) return bySignal;
+    const ranked = this.db
+      .selectFrom("scout_observations")
+      .select(["signal_id", "at", "status", "value", "note", "run_id", sql<number>`row_number() over (partition by signal_id order by id desc)`.as("rn")])
+      .where("signal_id", "in", signalIds)
+      .as("ranked");
+    const rows = await this.db.selectFrom(ranked).selectAll().where("rn", "<=", limit).orderBy("signal_id").orderBy("rn").execute();
+    for (const r of rows) {
+      const list = bySignal.get(r.signal_id) ?? [];
+      list.push({ at: r.at, status: r.status as ScoutObservation["status"], value: r.value, note: r.note, runId: r.run_id });
+      bySignal.set(r.signal_id, list);
+    }
+    return bySignal;
+  }
+
+  /** Every watch and standing signal, each signal with its latest results. */
+  async watchesView(scoutId: string, observations = 20): Promise<{ watches: ScoutWatch[]; standing: ScoutSignal[] }> {
+    const [watches, standing] = await Promise.all([this.listWatches(scoutId, { closedLimit: 30 }), this.standingSignals(scoutId)]);
+    const signals = [...watches.flatMap((w) => w.signals), ...standing];
+    const results = await this.observationsFor(
+      signals.map((s) => s.id),
+      observations,
+    );
+    for (const s of signals) s.observations = results.get(s.id) ?? [];
+    return { watches, standing };
+  }
+
+  /** Open watches whose wake has come, with the wake. */
+  async dueWakes(scoutId: string, now = new Date()): Promise<{ watch: ScoutWatch; wake: ScoutWake }[]> {
+    const open = await this.listWatches(scoutId, { open: true });
+    return open.flatMap((watch) => {
+      const wake = nextWake(watch, now);
+      return wake?.due ? [{ watch, wake }] : [];
+    });
+  }
+
+  /** Mark the wakes of these watches up to `at` as seen by an analyst run. */
+  async markWakesHandled(scoutId: string, watchIds: string[], at: string): Promise<void> {
+    if (!watchIds.length) return;
+    await this.db
+      .updateTable("scout_watches")
+      .set({ wake_handled_at: at, updated_at: nowIso() })
+      .where("scout_id", "=", scoutId)
+      .where("id", "in", watchIds)
+      .where("status", "in", OPEN)
+      .execute();
+  }
+
+  /**
+   * A run woken for these watches did not succeed: count their wakes as
+   * seen and look again in WAKE_RETRY_MINUTES, so a failing run does not
+   * restart every tick.
+   */
+  async retryWakes(scoutId: string, watchIds: string[], handledAt: string, now = new Date()): Promise<void> {
+    if (!watchIds.length) return;
+    await this.db
+      .updateTable("scout_watches")
+      .set({
+        wake_handled_at: handledAt,
+        check_at: new Date(now.getTime() + WAKE_RETRY_MINUTES * 60_000).toISOString(),
+        check_reason: sql`coalesce(check_reason, 'Look again: the run woken for this watch did not finish.')`,
+        updated_at: nowIso(),
+      })
+      .where("scout_id", "=", scoutId)
+      .where("id", "in", watchIds)
+      .where("status", "in", OPEN)
+      .execute();
+  }
+
+  /** How many watches are open, and the earliest wake among them. */
+  async summary(scoutId: string, now = new Date()): Promise<{ openWatches: number; nextWakeAt: string | null }> {
+    const rows = await this.db
+      .selectFrom("scout_watches")
+      .select(["status", "check_at", "check_reason", "closes_at", "wake_handled_at"])
+      .where("scout_id", "=", scoutId)
+      .where("status", "in", OPEN)
+      .execute();
+    const wakes = rows
+      .map((r) =>
+        nextWake(
+          {
+            status: r.status as ScoutWatchStatus,
+            checkAt: r.check_at,
+            checkReason: r.check_reason,
+            closesAt: r.closes_at,
+            wakeHandledAt: r.wake_handled_at,
+          },
+          now,
+        ),
+      )
+      .filter((w): w is ScoutWake => w !== null)
+      .map((w) => w.at)
+      .sort();
+    return { openWatches: rows.length, nextWakeAt: wakes[0] ?? null };
+  }
+
   async closeWatch(scoutId: string, input: ScoutCloseWatchInput): Promise<ScoutWatch> {
     const row = await this.watchRow(scoutId, input.watch);
     if (!OPEN.includes(row.status)) {
@@ -402,7 +531,7 @@ export class WatchStore {
     const now = nowIso();
     await this.db
       .updateTable("scout_watches")
-      .set({ status: input.verdict, verdict_md: input.summaryMd, closed_at: now, updated_at: now })
+      .set({ status: input.verdict, verdict_md: input.summaryMd, closed_at: now, check_at: null, check_reason: null, updated_at: now })
       .where("id", "=", row.id)
       .execute();
     return this.getWatch(scoutId, row.id);

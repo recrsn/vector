@@ -201,6 +201,9 @@ export interface ScoutWatchesTable {
   closes_at: string | null;
   closed_at: string | null;
   verdict_md: string | null;
+  check_at: string | null;
+  check_reason: string | null;
+  wake_handled_at: string | null;
   created_by_json: string;
   created_at: string;
   updated_at: string;

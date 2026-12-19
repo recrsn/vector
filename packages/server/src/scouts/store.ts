@@ -107,6 +107,7 @@ export class ScoutStore {
       .where("source", "=", scoutSource(row.name))
       .where("status", "in", ["firing", "acknowledged"])
       .execute();
+    const watches = await this.watches.summary(row.id);
     const top = open.sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] || b.updated_at.localeCompare(a.updated_at))[0];
     const summary = (lastFinished?.error ?? lastFinished?.result_text ?? "").trim().split("\n")[0]!.slice(0, 200).replace(/:$/, "");
     let status: ScoutStatus = "idle";
@@ -145,6 +146,8 @@ export class ScoutStore {
         title: top?.title ?? null,
       },
       nextRunAt: row.next_run_at,
+      openWatches: watches.openWatches,
+      nextWakeAt: watches.nextWakeAt,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };

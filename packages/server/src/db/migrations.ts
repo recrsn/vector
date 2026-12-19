@@ -473,6 +473,21 @@ const migration007ThreadMessageData: Migration = {
   },
 };
 
+const migration010WatchWakes: Migration = {
+  async up(db: Kysely<unknown>) {
+    const run = (q: string) => sql.raw(q).execute(db);
+    await run(`ALTER TABLE scout_watches ADD COLUMN check_at TEXT`);
+    await run(`ALTER TABLE scout_watches ADD COLUMN check_reason TEXT`);
+    await run(`ALTER TABLE scout_watches ADD COLUMN wake_handled_at TEXT`);
+  },
+  async down(db: Kysely<unknown>) {
+    const run = (q: string) => sql.raw(q).execute(db);
+    await run(`ALTER TABLE scout_watches DROP COLUMN wake_handled_at`);
+    await run(`ALTER TABLE scout_watches DROP COLUMN check_reason`);
+    await run(`ALTER TABLE scout_watches DROP COLUMN check_at`);
+  },
+};
+
 const migration009ScoutTiers: Migration = {
   async up(db: Kysely<unknown>) {
     const run = (q: string) => sql.raw(q).execute(db);
@@ -570,6 +585,7 @@ export const vectorMigrationProvider: MigrationProvider = {
       "007_thread_message_data": migration007ThreadMessageData,
       "008_scout_watches": migration008ScoutWatches,
       "009_scout_tiers": migration009ScoutTiers,
+      "010_watch_wakes": migration010WatchWakes,
     };
   },
 };

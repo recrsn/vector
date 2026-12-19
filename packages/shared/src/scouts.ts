@@ -34,8 +34,8 @@ export const ScoutTriggerSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("webhook") }),
 ]);
 export type ScoutTrigger = z.infer<typeof ScoutTriggerSchema>;
-/** What started a run: a configured trigger, a person, or a checker run that escalated. */
-export type ScoutTriggerKind = ScoutTrigger["kind"] | "manual" | "escalation";
+/** What started a run: a configured trigger, a person, a checker run that escalated, or a watch's wake. */
+export type ScoutTriggerKind = ScoutTrigger["kind"] | "manual" | "escalation" | "scheduled";
 
 /**
  * A checker run follows saved signal recipes on the cheap checker model and
@@ -165,6 +165,10 @@ export interface Scout {
   alerts: ScoutAlerts;
   /** Next interval run. Null without an interval trigger or while off. */
   nextRunAt: string | null;
+  /** Watches that are pending or watching. */
+  openWatches: number;
+  /** The earliest wake of an open watch, due or not. */
+  nextWakeAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -245,6 +249,13 @@ export interface ScoutDetail extends Scout {
   /** Open watches, then the most recently closed. */
   watches: ScoutWatch[];
   /** Signals the scout checks on every run. */
+  standing: ScoutSignal[];
+}
+
+/** Every watch and standing signal of a scout, each signal with its recent results. */
+export interface ScoutWatchesView {
+  /** Open watches, then the most recently closed. */
+  watches: ScoutWatch[];
   standing: ScoutSignal[];
 }
 

@@ -21,7 +21,7 @@ import type { RunScoutParams, ScoutHost, ScoutRunOutcome } from "@vector/scouts"
 import { type StoreChangeEvent, VectorError, type VectorStore } from "../store.ts";
 import { signWebhookPayload } from "../webhook.ts";
 import type { ScoutStore } from "./store.ts";
-import { chooseTier, outranks, statusChanges } from "./tiers.ts";
+import { chooseTier, dueWatches, outranks, statusChanges } from "./tiers.ts";
 import { createCheckHost, createWatchHost } from "./watch-host.ts";
 
 /** Runs one scout turn. Production passes `runScout` from @vector/scouts. */
@@ -176,6 +176,10 @@ export class ScoutManager {
     if (!scout.enabled && trigger.kind !== "manual") {
       return { run: null, coalesced: false, skipped: "The scout is off." };
     }
+    // A wake held as a follow-up may have been handled by the run before it.
+    if (trigger.kind === "scheduled" && !(await this.scouts.watches.dueWakes(scout.id)).length) {
+      return { run: null, coalesced: false, skipped: "No wake is due." };
+    }
     // The check and the reservation run without an await between them, so
     // two dispatches at once cannot both start a run.
     const busy =
@@ -260,6 +264,11 @@ export class ScoutManager {
       await this.scouts
         .updateRun(runId, { status: "failed", finishedAt: nowIso(), error })
         .catch((e) => console.error("could not record the failed run:", e));
+      // Wakes that are due wait WAKE_RETRY_MINUTES, so a run that keeps throwing does not restart on every tick.
+      await this.scouts.watches
+        .dueWakes(scoutId)
+        .then((due) => this.scouts.watches.retryWakes(scoutId, due.map((d) => d.watch.id), nowIso()))
+        .catch((e) => console.error("could not defer the wakes:", e));
       this.emit({ type: "scout.changed", scoutId, runId });
     }
   }
@@ -284,11 +293,14 @@ export class ScoutManager {
     });
     const memory = await this.scouts.watches.runMemory(scoutId);
     const previousRun = await this.scouts.previousRun(scoutId, runId);
-    const { tier, reason: why } = chooseTier(scout, run.trigger, previousRun, memory);
+    const startedAt = nowIso();
+    const { tier, reason: why } = chooseTier(scout, run.trigger, previousRun, memory, new Date(startedAt));
+    // An analyst run handles the wakes that are due when it starts.
+    const woken = tier === "analyst" ? dueWatches(memory, new Date(startedAt)).map((d) => d.watch.id) : [];
     const model = tier === "checker" && scout.checkerModel ? scout.checkerModel : scout.model;
     log.push({ at: nowIso(), type: "system", text: `${tier === "checker" ? "Checker" : "Analyst"} run on ${model}. ${why}` });
 
-    await this.scouts.updateRun(runId, { status: "running", startedAt: nowIso(), tier, model });
+    await this.scouts.updateRun(runId, { status: "running", startedAt, tier, model });
     this.emit({ type: "scout.changed", scoutId, runId });
 
     const timeout =
@@ -349,6 +361,8 @@ export class ScoutManager {
       outputs,
       log,
     });
+    if (outcome.status === "succeeded") await this.scouts.watches.markWakesHandled(scoutId, woken, startedAt);
+    else await this.scouts.watches.retryWakes(scoutId, woken, startedAt);
     this.emit({ type: "scout.changed", scoutId, runId });
     if (tier === "checker" && outcome.status !== "cancelled") {
       // The run is recorded; a failed escalation must not mark it failed.
@@ -533,18 +547,29 @@ export class ScoutManager {
     }
   }
 
-  /** Start interval runs that are due. */
+  /** Start interval runs that are due, and runs for watches whose wake has come. */
   async tick(now = new Date()): Promise<void> {
     if (this.closed) return;
     for (const scout of await this.scouts.listScouts()) {
-      if (!scout.enabled || !scout.nextRunAt || new Date(scout.nextRunAt) > now) continue;
-      const minutes = intervalMinutes(scout);
-      if (minutes === null) {
-        await this.scouts.setNextRunAt(scout.id, null);
-        continue;
-      }
-      await this.scouts.setNextRunAt(scout.id, new Date(now.getTime() + minutes * 60_000).toISOString());
-      await this.dispatch(scout.id, { kind: "interval", detail: { everyMinutes: minutes, dueAt: scout.nextRunAt } });
+      if (!scout.enabled) continue;
+      await this.tickInterval(scout, now);
+      const due = await this.scouts.watches.dueWakes(scout.id, now);
+      if (!due.length) continue;
+      await this.dispatch(scout.id, {
+        kind: "scheduled",
+        detail: { watches: due.map(({ watch, wake }) => ({ key: watch.key, title: watch.title, at: wake.at, reason: wake.reason })) },
+      });
     }
+  }
+
+  private async tickInterval(scout: Scout, now: Date): Promise<void> {
+    if (!scout.nextRunAt || new Date(scout.nextRunAt) > now) return;
+    const minutes = intervalMinutes(scout);
+    if (minutes === null) {
+      await this.scouts.setNextRunAt(scout.id, null);
+      return;
+    }
+    await this.scouts.setNextRunAt(scout.id, new Date(now.getTime() + minutes * 60_000).toISOString());
+    await this.dispatch(scout.id, { kind: "interval", detail: { everyMinutes: minutes, dueAt: scout.nextRunAt } });
   }
 }

@@ -32,6 +32,8 @@ const scout: Scout = {
   lastRunSummary: null,
   alerts: { firing: 0, acknowledged: 0, severity: null, title: null },
   nextRunAt: null,
+  openWatches: 0,
+  nextWakeAt: null,
   createdAt: "",
   updatedAt: "",
 };

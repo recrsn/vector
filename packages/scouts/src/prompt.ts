@@ -1,4 +1,4 @@
-import { NOTEBOOK_FORMAT, type Scout, type ScoutRun, type ScoutRunMemory, type ScoutSignal, type ScoutWatch } from "@vector/shared";
+import { NOTEBOOK_FORMAT, nextWake, type Scout, type ScoutRun, type ScoutRunMemory, type ScoutSignal, type ScoutWatch } from "@vector/shared";
 
 /** Appended to Claude Code's system prompt for every scout run. */
 export function scoutSystemPrompt(scout: Scout): string {
@@ -24,6 +24,7 @@ On every run:
 1. **Find what is new.** If your instructions say how to find new subjects (such as deploys and the pull requests merged in them), do it from your cursor memory. For each subject, call open_watch with start=true and the signals that would prove it works or show it broke: read the change to choose them. A pending watch with the same key starts its window. Move the cursor with remember only after the watches are open.
 2. **Check every signal** on open watches that are watching, and every standing signal, then save all results with one record_checks call. Follow each recipe. When a check needs a new or better recipe, save it with add_signal, so the next run repeats it without searching. A signal you cannot check: retire_signal with the reason.
 3. **Give verdicts.** When a window has closed, call close_watch: verified if every signal stayed healthy, regressed if a signal broke because of the subject, inconclusive if the data is too thin, expired if the subject never went live. A breach during the window that needs action now: record_alert at once, with the subject's key in the dedupeKey. Then report each verdict: record_alert for regressed, record_update for verified or inconclusive. Link the subject.
+4. **Handle wakes.** A watch can have a checkAt: a time to look at it again, with a reason, such as a flag to clear after a 24-hour soak. Vector wakes you at that time and at the end of each window, even if you have no interval trigger. A wake marked due below is yours to handle in this run: do what its reason says, then close the watch or set a new checkAt. Vector counts the wakes as handled when this run succeeds, so it does not wake you for them again. When you cannot decide yet, such as when the release has not shipped, call open_watch with the watch's key and checkInMinutes (or checkAt) and a checkReason. Do not leave a closed window without a verdict or a new checkAt.
 Do not comment on pull requests unless your instructions tell you to.
 
 ## Your notebook
@@ -73,16 +74,24 @@ function ago(iso: string, now: Date): string {
   return `${Math.round(minutes / 60)} h ago`;
 }
 
+function wakeLine(w: ScoutWatch, now: Date): string | null {
+  const wake = nextWake(w, now);
+  if (!wake) return null;
+  return wake.due ? `**Wake due** since ${ago(wake.at, now)}: ${wake.reason}` : `Next wake at ${wake.at}: ${wake.reason}`;
+}
+
 function watchBlock(w: ScoutWatch, now: Date): string {
   let when: string;
   if (w.status === "pending") when = `Pending since ${ago(w.createdAt, now)}: not live yet.`;
   else if (w.closesAt && Date.parse(w.closesAt) <= now.getTime()) when = `**Window closed** ${ago(w.closesAt, now)}: give the verdict now.`;
   else when = `Watching since ${w.startedAt}; the window closes at ${w.closesAt}.`;
+  const wake = wakeLine(w, now);
   const live = w.signals.filter((s) => s.status !== "retired");
   const retired = w.signals.length - live.length;
   return [
     `### ${w.title} \`${w.key}\``,
     `${when}${w.url ? ` ${w.url}` : ""}`,
+    wake,
     w.detailsMd ? w.detailsMd.trim() : null,
     live.length ? live.map((s) => signalLine(s, now)).join("\n") : "  - (no signals: add the ones that would prove it works)",
     retired ? `  - ${retired} retired signal${retired === 1 ? "" : "s"}.` : null,
@@ -118,7 +127,9 @@ export function scoutRunPrompt(
   const escalated =
     run.trigger.kind === "escalation"
       ? "\nA checker run escalated to you for the reasons below. Its results are saved on the signals in this prompt: use them, and check a signal again only if you need more data.\n"
-      : "";
+      : run.trigger.kind === "scheduled"
+        ? "\nVector woke you because a wake is due on the watches below. Handle each one (step 4), then do the rest of your job.\n"
+        : "";
   return `Run ${run.id} started at ${now.toISOString()}.
 
 ## Trigger

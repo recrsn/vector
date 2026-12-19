@@ -100,7 +100,7 @@ const SERVER_INSTRUCTIONS = `Vector is where you ask the person for decisions an
 - Use record_update for progress the person does not need to act on, and record_alert for problems that need attention.
 - An alert is identified by its dedupeKey. Call record_alert again with the same key each time you check: send the latest title, summary, severity and bodyMd, and state "resolved" when it recovers. Each call adds an entry to the alert's timeline. A firing report reopens a resolved alert.
 - Scouts are monitoring agents that Vector runs on triggers. Use list_scouts and get_scout to read what they know, save_scout to set one up, and run_scout to start a run now.
-- To have a scout verify something you changed, such as a pull request, call track_signal with the subject's canonical key (pr:<owner>/<repo>#<number>) and the signal that proves it works. Call it as soon as you know the signal, even before the change ships: the scout starts watching when it sees the change go live. get_scout shows each watch's signals and verdict.`;
+- To have a scout verify something you changed, such as a pull request, call track_signal with the subject's canonical key (pr:<owner>/<repo>#<number>) and the signal that proves it works. Call it as soon as you know the signal, even before the change ships: the scout starts watching when it sees the change go live. get_scout shows each watch's signals and verdict. When the subject needs a later look, such as a check after a 24-hour soak, set watch.checkInMinutes (or checkAt) and watch.checkReason: the scout wakes then.`;
 
 const MCP_UI_VIEWS = [
   {
@@ -531,6 +531,12 @@ const SCOUT_TOOL_DEFINITIONS = [
             url: { type: "string" },
             detailsMd: { type: "string", description: "What changed and why it needs watching." },
             windowMinutes: { type: "integer", minimum: 1, description: "How long to watch once live. Default 120." },
+            checkAt: {
+              type: ["string", "null"],
+              description: "ISO 8601 time with offset when the scout must look at this subject again, such as after a 24-hour soak. Vector wakes the scout then. Null clears it.",
+            },
+            checkInMinutes: { type: "integer", minimum: 1, description: "Look again this many minutes from now, instead of checkAt." },
+            checkReason: { type: "string", description: "What the scout should check then, such as Confirm the flag can be removed." },
           },
           required: ["key"],
         },

@@ -65,6 +65,14 @@ export const ScoutWatchInputSchema = z.object({
   windowMinutes: z.number().int().min(1).optional().describe(`How long to watch once started. Default ${DEFAULT_WATCH_WINDOW_MINUTES}.`),
   /** Start the window now. A pending watch starts; a watching one keeps its window. */
   start: z.boolean().optional(),
+  checkAt: z
+    .string()
+    .datetime({ offset: true })
+    .nullable()
+    .optional()
+    .describe("When the scout must look at this watch again, such as after a 24-hour soak. Vector wakes the scout then, even with no interval trigger. Null clears it."),
+  checkInMinutes: z.number().int().min(1).optional().describe("The same as checkAt, counted in minutes from now."),
+  checkReason: z.string().trim().min(1).max(500).optional().describe("What to look at then, such as Confirm the flag can be removed."),
   signals: z.array(ScoutSignalInputSchema).optional(),
 });
 export type ScoutWatchInput = z.infer<typeof ScoutWatchInputSchema>;
@@ -142,6 +150,11 @@ export interface ScoutWatch {
   closesAt: string | null;
   closedAt: string | null;
   verdictMd: string | null;
+  /** When the scout must look again, and why. */
+  checkAt: string | null;
+  checkReason: string | null;
+  /** The start of the last successful analyst run that was woken for this watch. Wakes up to it are handled. */
+  wakeHandledAt: string | null;
   createdBy: ScoutRequester;
   createdAt: string;
   updatedAt: string;
@@ -164,6 +177,31 @@ export interface ScoutRunMemory {
   /** Standing signals, checked on every run. */
   standing: ScoutSignal[];
   memories: ScoutMemory[];
+}
+
+export interface ScoutWake {
+  at: string;
+  reason: string;
+  /** True when the time has come. */
+  due: boolean;
+}
+
+/**
+ * The next time Vector wakes the scout for a watch: its checkAt, or the end
+ * of its window while it is watching. A wake at or before wakeHandledAt was
+ * already seen by an analyst run, so it does not wake the scout again.
+ */
+export function nextWake(
+  w: Pick<ScoutWatch, "status" | "checkAt" | "checkReason" | "closesAt" | "wakeHandledAt">,
+  now = new Date(),
+): ScoutWake | null {
+  if (w.status !== "pending" && w.status !== "watching") return null;
+  const handled = w.wakeHandledAt ? Date.parse(w.wakeHandledAt) : Number.NEGATIVE_INFINITY;
+  const wakes: { at: string; reason: string }[] = [];
+  if (w.checkAt) wakes.push({ at: w.checkAt, reason: w.checkReason ?? "A check was scheduled." });
+  if (w.status === "watching" && w.closesAt) wakes.push({ at: w.closesAt, reason: "The window closes: give the verdict." });
+  const next = wakes.filter((x) => Date.parse(x.at) > handled).sort((a, b) => Date.parse(a.at) - Date.parse(b.at))[0];
+  return next ? { ...next, due: Date.parse(next.at) <= now.getTime() } : null;
 }
 
 /** A lowercase slug for a signal key. */
