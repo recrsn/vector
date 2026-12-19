@@ -45,17 +45,20 @@ const ALARM = new Set(["breach", "unknown"]);
 
 /** Signals whose status moved to or from breach or unknown between two snapshots. */
 export function statusChanges(before: ScoutRunMemory, after: ScoutRunMemory): string[] {
-  const all = (m: ScoutRunMemory) => [...m.watches.flatMap((w) => w.signals), ...m.standing];
-  const previous = new Map(all(before).map((s) => [s.id, s.status]));
-  const changes: string[] = [];
-  for (const s of all(after)) {
+  const all = (m: ScoutRunMemory) => [
+    ...m.watches.flatMap((w) => w.signals.map((s) => ({ s, where: `${w.key} ` }))),
+    ...m.standing.map((s) => ({ s, where: "" })),
+  ];
+  const previous = new Map(all(before).map(({ s }) => [s.id, s.status]));
+  const changes = new Set<string>();
+  for (const { s, where } of all(after)) {
     const was = previous.get(s.id);
     if (!was || was === s.status || s.status === "retired") continue;
     if (ALARM.has(was) || ALARM.has(s.status)) {
-      changes.push(`${s.name} went from ${was} to ${s.status}${s.lastValue ? ` (${s.lastValue})` : ""}.`);
+      changes.add(`${where}${s.name} went from ${was} to ${s.status}${s.lastValue ? ` (${s.lastValue})` : ""}.`);
     }
   }
-  return changes;
+  return [...changes];
 }
 
 /**
