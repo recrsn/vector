@@ -560,12 +560,12 @@ const SCOUT_TOOL_DEFINITIONS = [
     name: "run_scout",
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     description:
-      "Start a scout run now, even when the scout is off. If it is busy, the request becomes one follow-up run. Returns the run; read its outcome with get_scout.",
+      "Start a scout run now, even when the scout is off. Give a reason that says what to check, such as \"re-check pr:owner/repo#812 now\": the scout does it first and answers it in its run summary. If the scout is busy, the request rides on its next run, and liveRunId names the current run. Read the outcome with get_scout.",
     inputSchema: {
       type: "object",
       properties: {
         scout: { type: "string", description: "Scout id or name." },
-        reason: { type: "string", description: "Why you start it. The scout sees this." },
+        reason: { type: "string", description: "What the run must check or answer. The scout does it first." },
       },
       required: ["scout"],
     },

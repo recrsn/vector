@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { ScoutInputSchema, type ScoutInput } from "@vector/shared";
+import { ScoutInputSchema, triggerAsks, type ScoutInput } from "@vector/shared";
 import type { RunScoutParams, ScoutRunOutcome } from "@vector/scouts";
 import { createDatabase, type DbContext } from "../db/client.ts";
 import { createVectorApp } from "../http.ts";
@@ -9,6 +9,7 @@ import type { ScoutServices } from "./http.ts";
 import { SetupManager } from "./setup.ts";
 import { ScoutStore } from "./store.ts";
 import { ScoutThreadStore } from "./threads.ts";
+import { holdTrigger } from "./tiers.ts";
 
 type Params = Omit<RunScoutParams, "query">;
 
@@ -503,6 +504,60 @@ describe("scouts", () => {
       const closed = await scouts.watches.closeWatch(scout.id, { watch: watch.key, verdict: "verified", summaryMd: "Clean." });
       expect(closed.checkAt).toBeNull();
       expect(await scouts.getScout(scout.id)).toMatchObject({ openWatches: 0, nextWakeAt: null });
+    });
+  });
+
+  describe("requests", () => {
+    /** A run that holds until released, so other triggers arrive while it works. */
+    function blockRuns() {
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      behavior = async () => {
+        await gate;
+        return DONE;
+      };
+      return () => {
+        behavior = async () => DONE;
+        release();
+      };
+    }
+
+    test("a request made while the scout is busy rides on the next run, whatever else arrives", async () => {
+      const scout = await scouts.createScout(input({ enabled: true, triggers: [] }));
+      const release = blockRuns();
+      const { run: live } = await manager.dispatch(scout.id, { kind: "interval", detail: {} });
+      const asked = await manager.dispatch(scout.id, { kind: "manual", detail: { reason: "re-check pr:o/r#812 now" } });
+      expect(asked).toMatchObject({ run: null, coalesced: true, liveRunId: live!.id });
+      // A scheduled trigger does not replace a held request.
+      await manager.dispatch(scout.id, { kind: "scheduled", detail: { watches: [] } });
+      await manager.dispatch(scout.id, { kind: "manual", detail: { reason: "is the EU deploy done?" } });
+      await manager.dispatch(scout.id, { kind: "webhook", detail: { reason: "a webhook field, not a request" } });
+      release();
+      await manager.idle();
+      expect(calls).toHaveLength(2);
+      const follow = calls[1]!.run.trigger;
+      expect(follow.kind).toBe("webhook");
+      expect(triggerAsks(follow).sort()).toEqual(["is the EU deploy done?", "re-check pr:o/r#812 now"]);
+    });
+
+    test("an escalation keeps the held request", () => {
+      const held = { kind: "manual" as const, detail: { reason: "look at checkout" } };
+      const next = holdTrigger({ kind: "escalation", detail: { reasons: ["breach"] } }, held);
+      expect(next.kind).toBe("escalation");
+      expect(triggerAsks(next)).toEqual(["look at checkout"]);
+      expect(holdTrigger({ kind: "interval", detail: {} }, held)).toBe(held);
+    });
+
+    test("a run started for a request still handles a due wake", async () => {
+      const scout = await scouts.createScout(input({ enabled: true, triggers: [] }));
+      const { watch } = await scouts.watches.openWatch(scout.id, { key: "pr:o/r#2", checkInMinutes: 60, checkReason: "Soak done." }, { kind: "agent", name: "bot" });
+      await ctx.db.updateTable("scout_watches").set({ check_at: new Date(Date.now() - 60_000).toISOString() }).where("id", "=", watch.id).execute();
+      await manager.dispatch(scout.id, { kind: "manual", detail: { reason: "re-check pr:o/r#9 now" } });
+      await manager.idle();
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.tier).toBe("analyst");
+      expect((await scouts.watches.getWatch(scout.id, watch.id)).wakeHandledAt).not.toBeNull();
+      expect((await scouts.getScout(scout.id)).nextWakeAt).toBeNull();
     });
   });
 });

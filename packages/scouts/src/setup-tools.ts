@@ -117,12 +117,12 @@ Fields:
         { annotations: WRITE },
       ),
       tool(
-        "start_test_run",
-        "Start one run of the scout now, even while it is off. Read the outcome with get_run.",
-        {},
-        guard(async () => {
+        "start_run",
+        "Start one run of the scout now, even while it is off. For fresh data, such as how a pull request or service is doing now, start a run with a reason that says what to check (\"re-check pr:owner/repo#812 now\"): the scout does it first and answers in its summary. If a run is going, the request rides on the next run; the result has liveRunId so you can peek at the current one. Follow it with peek_run and read the outcome with get_run.",
+        { reason: z.string().max(2000).optional().describe("What the run must check or answer. Leave it out for a plain test run.") },
+        guard(async ({ reason }) => {
           await needScout();
-          return host.startRun();
+          return host.startRun(reason?.trim() || null);
         }),
         { annotations: { ...WRITE, openWorldHint: true } },
       ),
@@ -131,6 +131,19 @@ Fields:
         "Read a run's status, summary, error and the end of its activity log. Waits up to waitSeconds for it to finish.",
         { runId: z.string(), waitSeconds: z.number().int().min(0).max(55).default(30) },
         guard(async ({ runId, waitSeconds }) => host.getRun(runId, waitSeconds)),
+        { annotations: READ_ONLY },
+      ),
+      tool(
+        "peek_run",
+        "Look at a run while it works, without waiting: its status, tier, trigger and activity log. Leave out runId for the run going now, or the latest one. Pass the returned next as after to get only the entries since your last peek.",
+        {
+          runId: z.string().optional(),
+          after: z.number().int().min(0).optional().describe("The next value from the last peek. Leave it out for the latest entries."),
+        },
+        guard(async ({ runId, after }) => {
+          await needScout();
+          return host.peekRun(runId ?? null, after ?? null);
+        }),
         { annotations: READ_ONLY },
       ),
       tool(

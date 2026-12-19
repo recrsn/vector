@@ -1,4 +1,4 @@
-import { NOTEBOOK_FORMAT, nextWake, type Scout, type ScoutRun, type ScoutRunMemory, type ScoutSignal, type ScoutWatch } from "@vector/shared";
+import { NOTEBOOK_FORMAT, nextWake, triggerAsks, type Scout, type ScoutRun, type ScoutRunMemory, type ScoutSignal, type ScoutWatch } from "@vector/shared";
 
 /** Appended to Claude Code's system prompt for every scout run. */
 export function scoutSystemPrompt(scout: Scout): string {
@@ -130,10 +130,14 @@ export function scoutRunPrompt(
       : run.trigger.kind === "scheduled"
         ? "\nVector woke you because a wake is due on the watches below. Handle each one (step 4), then do the rest of your job.\n"
         : "";
+  const asks = triggerAsks(run.trigger);
+  const asked = asks.length
+    ? `\nSomeone asked for this run. Do what they asked first, save what you check, and answer each request in your final message. Then do the rest of your job, including due wakes:\n${asks.map((a) => `- ${a}`).join("\n")}\n`
+    : "";
   return `Run ${run.id} started at ${now.toISOString()}.
 
 ## Trigger
-${run.trigger.kind}${escalated}
+${run.trigger.kind}${escalated}${asked}
 \`\`\`json
 ${JSON.stringify(run.trigger.detail, null, 2)}
 \`\`\`

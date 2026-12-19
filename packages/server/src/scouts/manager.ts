@@ -21,7 +21,7 @@ import type { RunScoutParams, ScoutHost, ScoutRunOutcome } from "@vector/scouts"
 import { type StoreChangeEvent, VectorError, type VectorStore } from "../store.ts";
 import { signWebhookPayload } from "../webhook.ts";
 import type { ScoutStore } from "./store.ts";
-import { chooseTier, dueWatches, outranks, statusChanges } from "./tiers.ts";
+import { chooseTier, dueWatches, holdTrigger, statusChanges } from "./tiers.ts";
 import { createCheckHost, createWatchHost } from "./watch-host.ts";
 
 /** Runs one scout turn. Production passes `runScout` from @vector/scouts. */
@@ -170,7 +170,7 @@ export class ScoutManager {
   async dispatch(
     scoutId: string,
     trigger: ScoutRunTrigger,
-  ): Promise<{ run: ScoutRun | null; coalesced: boolean; skipped?: string }> {
+  ): Promise<{ run: ScoutRun | null; coalesced: boolean; skipped?: string; liveRunId?: string }> {
     if (this.closed) return { run: null, coalesced: false, skipped: "Vector is shutting down." };
     const scout = await this.scouts.getScout(scoutId);
     if (!scout.enabled && trigger.kind !== "manual") {
@@ -187,8 +187,9 @@ export class ScoutManager {
       [...this.active.values()].some((r) => r.scoutId === scout.id) ||
       this.queue.some((q) => q.scoutId === scout.id);
     if (busy) {
-      if (outranks(trigger, this.pending.get(scout.id))) this.pending.set(scout.id, trigger);
-      return { run: null, coalesced: true };
+      this.pending.set(scout.id, holdTrigger(trigger, this.pending.get(scout.id)));
+      const live = [...this.active.values()].find((r) => r.scoutId === scout.id) ?? this.queue.find((q) => q.scoutId === scout.id);
+      return { run: null, coalesced: true, ...(live ? { liveRunId: live.runId } : {}) };
     }
     this.reserved.add(scout.id);
     let run: ScoutRun;

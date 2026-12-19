@@ -80,10 +80,12 @@ export type SetupHost = {
   saveScout(input: Record<string, unknown>): Promise<Scout>;
   writeNotebook(bodyMd: string, note?: string): Promise<{ revision: number }>;
   setState(state: Record<string, unknown>): Promise<void>;
-  /** Start a manual run of the scout. */
-  startRun(): Promise<unknown>;
+  /** Start a manual run of the scout; the reason is what the run must look at. */
+  startRun(reason: string | null): Promise<unknown>;
   /** Read a run; wait up to `waitSeconds` for it to finish. */
   getRun(runId: string, waitSeconds: number): Promise<unknown>;
+  /** A run's status and its log from entry `after` on, without waiting. Null runId: the live or latest run. */
+  peekRun(runId: string | null, after: number | null): Promise<unknown>;
   listItems(input: Record<string, unknown>): Promise<unknown>;
   getItem(itemId: string): Promise<unknown>;
   /** What happened to the scout, newest first: runs, notebook revisions and the items it raised. */

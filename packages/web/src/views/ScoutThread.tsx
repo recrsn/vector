@@ -127,8 +127,8 @@ function QuestionCard({
 
 const RUN_DONE = new Set(["succeeded", "failed", "cancelled", "interrupted"]);
 
-/** A test run the agent started, live until it finishes. */
-function RunCard({ scoutName, runId }: { scoutName: string | null; runId: string }) {
+/** A run the agent started, live until it finishes. */
+function RunCard({ scoutName, runId, reason }: { scoutName: string | null; runId: string; reason: string | null }) {
   const { scoutReloads } = useApp();
   const [run, setRun] = useState<ScoutRunDetail | null>(null);
   useEffect(() => {
@@ -150,8 +150,9 @@ function RunCard({ scoutName, runId }: { scoutName: string | null; runId: string
     <div className="grid gap-3 rounded-2xl border p-4">
       <div className="flex items-center gap-2 text-sm font-medium">
         {!done ? <Spinner className="text-primary" /> : ok ? <CircleCheck className="size-4 text-primary" /> : <CircleAlert className="size-4 text-destructive" />}
-        {!run ? "Test run" : !done ? "Test run in progress" : ok ? "Test run finished" : `Test run ${run.status}`}
+        {!run ? "Run" : !done ? "Run in progress" : ok ? "Run finished" : `Run ${run.status}`}
       </div>
+      {reason && <p className="text-sm text-muted-foreground">Asked to check: {reason}</p>}
       {!done && run && <RunActivity log={run.log.slice(-6)} active />}
       {done && run?.error && <p className="text-sm whitespace-pre-wrap text-destructive">{run.error}</p>}
       {done && run?.resultText && <Markdown source={run.resultText} className="text-sm" />}
@@ -304,7 +305,7 @@ export function ScoutConversation({
                       onAnswer={(a) => void submit(a)}
                     />
                   ) : b.message.role === "run" && b.message.data?.runId ? (
-                    <RunCard scoutName={thread?.scoutName ?? null} runId={b.message.data.runId} />
+                    <RunCard scoutName={thread?.scoutName ?? null} runId={b.message.data.runId} reason={b.message.data.reason ?? null} />
                   ) : (
                     <ThreadMessage message={b.message} />
                   )}

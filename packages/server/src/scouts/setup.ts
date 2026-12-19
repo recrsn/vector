@@ -35,6 +35,8 @@ export interface SetupManagerOptions {
 }
 
 const FINISHED = new Set(["succeeded", "failed", "cancelled", "interrupted"]);
+/** Log entries per peek_run call. */
+const PEEK_ENTRIES = 40;
 
 /**
  * Runs the authoring agent for setup threads: one turn at a time per
@@ -196,15 +198,22 @@ export class SetupManager {
         await scouts.setState(scout.id, state);
         await manager.afterConfigChange(scout.id);
       },
-      startRun: async () => {
+      startRun: async (reason) => {
         const scout = await need();
-        const res = await manager.dispatch(scout.id, { kind: "manual", detail: { by: "setup", threadId } });
+        const res = await manager.dispatch(scout.id, { kind: "manual", detail: { by: "setup", threadId, ...(reason ? { reason } : {}) } });
         if (res.run) {
-          await threads.appendMessage(threadId, "run", "Test run", { runId: res.run.id });
+          await threads.appendMessage(threadId, "run", reason ?? "Test run", { runId: res.run.id, ...(reason ? { reason } : {}) });
           await this.emit(threadId);
           return { runId: res.run.id, status: res.run.status };
         }
-        return { runId: null, note: res.skipped ?? "A run is already going; it runs again after it. Read it with get_scout." };
+        if (res.coalesced) {
+          return {
+            runId: null,
+            liveRunId: res.liveRunId ?? null,
+            note: "A run is going. Your request rides on the next run, which starts when it ends. Watch the current run with peek_run; then call peek_run without runId to follow the next one.",
+          };
+        }
+        return { runId: null, note: res.skipped ?? "The run did not start." };
       },
       getRun: async (runId, waitSeconds) => {
         const scout = await need();
@@ -217,6 +226,35 @@ export class SetupManager {
         }
         const { log, ...rest } = run;
         return { ...rest, finished: FINISHED.has(run.status), logTail: log.slice(-30) };
+      },
+      peekRun: async (runId, after) => {
+        const scout = await need();
+        let id = runId;
+        if (!id) {
+          const runs = await scouts.listRuns(scout.id, 5);
+          id = (runs.find((r) => r.status === "running") ?? runs.find((r) => r.status === "queued") ?? runs[0])?.id ?? null;
+          if (!id) return { run: null, note: "The scout has not run yet." };
+        }
+        const run = await scouts.getRunDetail(id);
+        if (run.scoutId !== scout.id) throw new Error(`Run ${id} is not this scout's.`);
+        const { log, ...rest } = run;
+        const from = after === null ? Math.max(0, log.length - PEEK_ENTRIES) : Math.min(after, log.length);
+        const entries = log.slice(from, from + PEEK_ENTRIES).map((e) => ({ ...e, text: e.text.length > 500 ? `${e.text.slice(0, 500)}…` : e.text }));
+        const finished = FINISHED.has(run.status);
+        return {
+          runId: rest.id,
+          status: rest.status,
+          tier: rest.tier,
+          model: rest.model,
+          trigger: rest.trigger,
+          startedAt: rest.startedAt,
+          finishedAt: rest.finishedAt,
+          finished,
+          ...(finished ? { resultText: rest.resultText, error: rest.error, outputs: rest.outputs } : {}),
+          entries,
+          next: from + entries.length,
+          more: from + entries.length < log.length,
+        };
       },
       listItems: async (input) => ({ items: await store.listItems(ListItemsInputSchema.parse(input)) }),
       getItem: async (itemId) => {

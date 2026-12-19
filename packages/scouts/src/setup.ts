@@ -7,14 +7,23 @@ function clip(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 
+/**
+ * Vector's own MCP tools that would let the control thread report or start
+ * runs around the scout. It reports nothing itself: it starts a run instead.
+ */
+const CONTROL_BLOCKED = ["record_alert", "record_decision", "record_update", "update_item", "resolve_decision", "run_scout", "save_scout"].map(
+  (t) => `mcp__vector__${t}`,
+);
+
 /** [done, in progress] wording for the agent's own tools. */
 const OWN_TOOLS: Record<string, [string, string]> = {
   get_scout: ["Read the scout", "Reading the scout"],
   save_scout: ["Saved the scout", "Saving the scout"],
   write_notebook: ["Wrote the notebook", "Writing the notebook"],
   update_state: ["Set starting values", "Setting starting values"],
-  start_test_run: ["Started a test run", "Starting a test run"],
-  get_run: ["Checked the test run", "Waiting for the test run"],
+  start_run: ["Started a run", "Starting a run"],
+  get_run: ["Checked the run", "Waiting for the run"],
+  peek_run: ["Looked at the run", "Looking at the run"],
   get_timeline: ["Read what the scout did", "Reading what the scout did"],
   list_items: ["Looked at Vector items", "Looking at Vector items"],
   get_item: ["Read a Vector item", "Reading a Vector item"],
@@ -124,6 +133,8 @@ export async function runSetupTurn(params: SetupTurnParams): Promise<SetupTurnOu
     // Saved sessions let the next turn resume this one.
     ...(params.resume ? { resume: params.threadId } : { sessionId: params.threadId }),
     mcpServers: { [SETUP_MCP_SERVER]: createSetupTools(params.host) },
+    // The control thread edits and reads; the scout's runs do the reporting.
+    disallowedTools: CONTROL_BLOCKED,
     env: { ...process.env, CLAUDE_AGENT_SDK_CLIENT_APP: "vector-scouts/0.1.0" },
   };
 

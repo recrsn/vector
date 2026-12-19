@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Scout, ScoutLogEntry, ScoutRun } from "@vector/shared";
 import type { QueryFn, ScoutHost } from "./host.ts";
+import { scoutRunPrompt } from "./prompt.ts";
 import { runScout } from "./runner.ts";
 import { editOnce, mergeState } from "./tools.ts";
 
@@ -226,6 +227,17 @@ describe("runScout", () => {
   });
 });
 
+describe("scoutRunPrompt", () => {
+  test("puts the requests on the trigger first, and keeps the rest of the job", () => {
+    const asked = { ...run, trigger: { kind: "manual" as const, detail: { reason: "re-check pr:o/r#812 now", alsoAsked: ["is EU done?"] } } };
+    const text = scoutRunPrompt(scout, asked, null, { watches: [], standing: [], memories: [] });
+    expect(text).toContain("Someone asked for this run");
+    expect(text).toContain("- re-check pr:o/r#812 now\n- is EU done?");
+    expect(text).toContain("including due wakes");
+    expect(scoutRunPrompt(scout, run, null, { watches: [], standing: [], memories: [] })).not.toContain("Someone asked");
+  });
+});
+
 describe("notebook and state helpers", () => {
   test("editOnce replaces exactly one occurrence", () => {
     expect(editOnce("a b c", "b", "x")).toBe("a x c");
@@ -243,7 +255,7 @@ describe("toolLine", () => {
     const { toolLine } = await import("./setup.ts");
     expect(toolLine("Bash", { command: "gh run list" })).toBe("Ran gh run list");
     expect(toolLine("Bash", { command: "df -k", description: "Check disk" })).toBe("Check disk");
-    expect(toolLine("mcp__scout_setup__get_run", {}, "now")).toBe("Waiting for the test run");
+    expect(toolLine("mcp__scout_setup__get_run", {}, "now")).toBe("Waiting for the run");
     expect(toolLine("mcp__scout_setup__save_scout", { name: "x" })).toBe("Saved the scout");
     expect(toolLine("mcp__github__list_pull_requests", {})).toBe("github: list pull requests");
   });

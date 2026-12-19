@@ -187,6 +187,17 @@ export interface ScoutRunTrigger {
   detail: Record<string, unknown>;
 }
 
+/**
+ * What people and agents asked this run to look at: a manual run's reason,
+ * plus the reasons of manual runs folded into it while the scout was busy.
+ */
+export function triggerAsks(trigger: ScoutRunTrigger | undefined): string[] {
+  if (!trigger) return [];
+  const own = trigger.kind === "manual" && typeof trigger.detail.reason === "string" && trigger.detail.reason.trim() ? [trigger.detail.reason.trim()] : [];
+  const also = Array.isArray(trigger.detail.alsoAsked) ? trigger.detail.alsoAsked.filter((a): a is string => typeof a === "string" && !!a.trim()) : [];
+  return [...new Set([...own, ...also])];
+}
+
 /** One line of a run's activity log. */
 export interface ScoutLogEntry {
   at: string;
@@ -292,6 +303,8 @@ export interface ScoutThreadMessageData {
   options?: ScoutQuestionOption[];
   multiSelect?: boolean;
   runId?: string;
+  /** Why the agent started the run. */
+  reason?: string;
 }
 
 export interface ScoutThreadMessage {

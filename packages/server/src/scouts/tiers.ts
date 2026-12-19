@@ -1,5 +1,6 @@
 import {
   nextWake,
+  triggerAsks,
   type Scout,
   type ScoutRun,
   type ScoutRunMemory,
@@ -90,4 +91,22 @@ const TRIGGER_RANK: Record<ScoutTriggerKind, number> = { interval: 0, event: 1, 
 
 export function outranks(next: ScoutRunTrigger, held: ScoutRunTrigger | undefined): boolean {
   return !held || TRIGGER_RANK[next.kind] >= TRIGGER_RANK[held.kind];
+}
+
+/**
+ * The trigger to hold for a busy scout's next run. The higher rank wins, but
+ * a request someone made (a manual run's reason) is never lost: it rides on
+ * the winner. A scheduled trigger never replaces a held request, since any
+ * main-model run handles due wakes and a scheduled follow-up is dropped when
+ * no wake is due.
+ */
+export function holdTrigger(next: ScoutRunTrigger, held: ScoutRunTrigger | undefined): ScoutRunTrigger {
+  if (!held) return next;
+  const keepHeld = !outranks(next, held) || (next.kind === "scheduled" && triggerAsks(held).length > 0);
+  const [winner, loser] = keepHeld ? [held, next] : [next, held];
+  const has = triggerAsks(winner);
+  const carried = triggerAsks(loser).filter((a) => !has.includes(a));
+  if (!carried.length) return winner;
+  const also = Array.isArray(winner.detail.alsoAsked) ? (winner.detail.alsoAsked as unknown[]) : [];
+  return { ...winner, detail: { ...winner.detail, alsoAsked: [...also, ...carried] } };
 }
