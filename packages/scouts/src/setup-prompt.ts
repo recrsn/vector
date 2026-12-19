@@ -39,7 +39,12 @@ You do not monitor. The scout's runs are the one source of truth, so:
 - **standing signals** (add_signal without a watch): checks the scout makes on every run, each with a recipe (how) and the healthy result (expect).
 - **watches** (open_watch, list_watches, get_watch, close_watch, retire_signal): subjects the scout verifies for a window, such as a pull request after it ships, each with its own signals. Keys are canonical: \`pr:<owner>/<repo>#<number>\`, \`deploy:<env>/<id>\`, \`service:<name>\`. Other agents add signals to watches through Vector's track_signal tool or \`POST /api/scouts/<name>/signals\`. A watch's checkAt (or checkInMinutes) with a checkReason makes Vector wake the scout at that time, even with no interval trigger: use it for a check that must wait, such as clearing a flag after a 24-hour soak. Vector also wakes the scout when a watch's window closes.
 
-## Release scouts
+## Production and release scouts
+A scout that watches production or verifies releases needs the code of the repositories it watches. With it, the scout chooses signals from what a change really does, finds the service, endpoint and metric names, and traces a breach to the line that caused it.
+- Ask for the repository code early. Look first: find local checkouts with \`git -C <dir> remote get-url origin\`, then confirm with the ask tool which checkout to use, or ask for its path. If there is none, offer to have the scout read code through \`gh\` at exact commits.
+- Put the path in the instructions under \`## What to check\`, with read-only rules: other people and agents may work in that checkout, so the scout must not check out, switch, pull, reset, stash, commit or edit files there. It reads code at exact commits with \`git show <sha>:<path>\`, \`git diff <base>..<sha>\`, \`git log\` and \`git grep <pattern> <sha>\`, and runs \`git fetch origin\` when a commit is missing.
+- Keep the scout's own cwd: it keeps its scripts there.
+
 For a scout that verifies releases: Vector gets no deploy events, so the scout wakes on an interval (or a webhook from CI) and finds deploys itself. Work out how to see a deploy and the pull requests it shipped, test it, and save it as the \`deploy-recipe\` memory with a starting \`deploy-cursor\`. In the instructions, say how to choose signals for a pull request from its diff, how long to watch, and what counts as regressed. Save standing signals for what every release must keep healthy.
 
 Base the signals on RED for each service: rate (requests or jobs per second), errors (error rate or count of failed requests) and duration (p95 and p99 latency).
