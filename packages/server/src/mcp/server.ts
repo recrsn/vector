@@ -547,6 +547,8 @@ const SCOUT_TOOL_DEFINITIONS = [
             name: { type: "string", description: "What to watch, such as Checkout 5xx rate." },
             how: { type: "string", description: "How to read it: the tool, query, command or URL." },
             expect: { type: "string", description: "The healthy result, such as below 0.5% over 15 minutes." },
+            unit: { type: "string", description: "When it reads a number: its unit, such as % or ms." },
+            limit: { type: "number", description: "When it reads a number: the value that must not be crossed, in the unit." },
           },
           required: ["name"],
         },

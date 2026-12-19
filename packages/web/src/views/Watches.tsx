@@ -66,7 +66,8 @@ function requester(by: ScoutRequester): string | null {
   return null;
 }
 
-function SignalRow({ signal }: { signal: ScoutSignal }) {
+/** One signal: its status and latest reading, and the recipe on demand. `source` names where it comes from. */
+export function SignalRow({ signal, source }: { signal: ScoutSignal; source?: string }) {
   const asked = requester(signal.requestedBy);
   return (
     <li>
@@ -78,6 +79,7 @@ function SignalRow({ signal }: { signal: ScoutSignal }) {
               <span className="truncate text-sm">{signal.name}</span>
             </span>
             <span className="truncate text-xs text-muted-foreground">
+              {source ? `${source}: ` : ""}
               {signal.lastValue ?? (signal.status === "new" ? "Waiting for its first check" : "No reading")}
               {signal.lastCheckedAt ? `, ${timeAgo(signal.lastCheckedAt)}` : ""}
             </span>
@@ -192,7 +194,7 @@ export function WatchCard({ watch }: { watch: ScoutWatch }) {
     <article aria-labelledby={`watch-${watch.id}`} className="grid overflow-hidden rounded-2xl border">
       <header className="grid gap-2 px-4 pt-4 pb-3">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <h3 id={`watch-${watch.id}`} className="min-w-0 font-medium">
+          <h3 id={`watch-${watch.id}`} className="min-w-0 scroll-mt-6 font-medium">
             {watch.url ? (
               <a href={watch.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 underline-offset-2 hover:underline">
                 {watch.title}

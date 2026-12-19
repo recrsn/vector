@@ -80,6 +80,11 @@ export class ScoutStore {
   /** Watches, signals and memories of these scouts. */
   readonly watches: WatchStore;
 
+  /** For read-only reports that span tables, such as the scouts overview. */
+  get database(): Kysely<Database> {
+    return this.db;
+  }
+
   constructor(private readonly db: Kysely<Database>) {
     this.watches = new WatchStore(db);
   }

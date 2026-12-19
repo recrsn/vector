@@ -1,6 +1,6 @@
 import type { ScoutWatchesView } from "@vector/shared";
-import { useEffect, useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate, useParams } from "react-router";
 import { fetchScoutWatches } from "../api.ts";
 import { useApp } from "../app-context.ts";
 import { PageHeader } from "../components/PageHeader.tsx";
@@ -27,6 +27,15 @@ export function ScoutWatchesRoute() {
       cancelled = true;
     };
   }, [name, scoutReloads, navigate]);
+
+  // The watch named in the link only exists once the view loads; scroll to it once.
+  const { hash } = useLocation();
+  const scrolled = useRef(false);
+  useEffect(() => {
+    if (!view || !hash || scrolled.current) return;
+    scrolled.current = true;
+    document.getElementById(decodeURIComponent(hash.slice(1)))?.scrollIntoView({ block: "start" });
+  }, [view, hash]);
 
   if (!view) return null;
   const open = view.watches.filter((w) => w.status === "pending" || w.status === "watching");

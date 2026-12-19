@@ -1,0 +1,191 @@
+import type { ScoutChart, ScoutChecks, ScoutDay, ScoutDayState, ScoutPulse, ScoutWatchBrief } from "@vector/shared";
+import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from "@vector/ui/components/ui/chart";
+import { clockTime, dayLabel } from "@vector/ui/lib/format.ts";
+import { Area, AreaChart, CartesianGrid, ReferenceLine, XAxis, YAxis } from "recharts";
+import { moment } from "./Watches.tsx";
+
+const DAY_TONE: Record<ScoutDayState, string> = {
+  healthy: "bg-emerald-600 dark:bg-emerald-500",
+  needed: "bg-amber-400",
+  problem: "bg-destructive",
+  idle: "bg-muted-foreground/15",
+  before: "border border-dashed border-muted-foreground/25",
+};
+
+const DAY_TEXT: Record<ScoutDayState, string> = {
+  healthy: "Healthy",
+  needed: "Needed you",
+  problem: "Problem caught",
+  idle: "Did not run",
+  before: "Before the scout existed",
+};
+
+function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+/** What happened on a day, for its tooltip and screen readers. */
+function dayDetail(d: ScoutDay): string {
+  const date = new Date(`${d.day}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  if (d.state === "before") return `${date}: before the scout existed`;
+  const parts = [
+    plural(d.runs, "run"),
+    d.failed ? `${d.failed} failed` : null,
+    d.alerts ? plural(d.alerts, "alert report") : null,
+    d.decisions ? plural(d.decisions, "decision") : null,
+    d.regressed ? plural(d.regressed, "regression") : null,
+  ].filter(Boolean);
+  return `${date}: ${DAY_TEXT[d.state].toLowerCase()}, ${parts.join(", ")}`;
+}
+
+/** One cell per day for the last 30 days, oldest on the left. */
+export function HistoryStrip({ pulse }: { pulse: ScoutPulse }) {
+  const counts = { healthy: 0, needed: 0, problem: 0 };
+  for (const d of pulse.history) if (d.state in counts) counts[d.state as keyof typeof counts] += 1;
+  const label = `Last ${pulse.history.length} days: ${counts.healthy} healthy, ${counts.needed} needed you, ${counts.problem} with a problem`;
+  return (
+    <div className="grid gap-1.5">
+      <ol aria-label={label} className="flex gap-[3px]">
+        {pulse.history.map((d) => (
+          <li key={d.day} title={dayDetail(d)} aria-label={dayDetail(d)} className={`h-5 min-w-0 flex-1 rounded-[3px] sm:h-6 ${DAY_TONE[d.state]}`} />
+        ))}
+      </ol>
+      <div className="flex justify-between gap-3 text-xs text-muted-foreground tabular-nums">
+        <span>30 days ago</span>
+        <span>{pulse.healthyPercent === null ? "Not run yet" : `${pulse.healthyPercent}% healthy`}</span>
+        <span>Today</span>
+      </div>
+    </div>
+  );
+}
+
+/** The colours of the history strip, with the "before" state only when it shows. */
+export function HistoryLegend({ withBefore }: { withBefore: boolean }) {
+  const states: ScoutDayState[] = ["healthy", "needed", "problem", "idle", ...(withBefore ? (["before"] as const) : [])];
+  return (
+    <ul aria-label="History colours" className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+      {states.map((s) => (
+        <li key={s} className="flex items-center gap-1.5">
+          <span className={`size-2.5 rounded-full ${DAY_TONE[s]}`} />
+          {DAY_TEXT[s]}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function totalChecks(c: ScoutChecks): number {
+  return c.ok + c.breach + c.unknown + c.fresh;
+}
+
+/** One segment per signal state, sized by count, with "N of M passing". */
+export function CheckBar({ checks, label = "Signals" }: { checks: ScoutChecks; label?: string }) {
+  const total = totalChecks(checks);
+  const rest = [
+    checks.breach ? `${checks.breach} breach` : null,
+    checks.unknown ? `${checks.unknown} unknown` : null,
+    checks.fresh ? `${checks.fresh} not checked` : null,
+  ].filter(Boolean);
+  return (
+    <div className="grid gap-1.5">
+      <div className="flex items-baseline justify-between gap-3 text-xs">
+        <span className="text-muted-foreground">{label}</span>
+        <span className={`tabular-nums ${checks.breach ? "font-medium text-destructive" : "text-foreground"}`}>
+          {total ? `${checks.ok} of ${total} passing` : "None yet"}
+        </span>
+      </div>
+      {total > 0 && (
+        <>
+          <div role="img" aria-label={`${checks.ok} of ${total} passing${rest.length ? `, ${rest.join(", ")}` : ""}`} className="flex h-1.5 gap-0.5 overflow-hidden rounded-full">
+            {checks.breach > 0 && <span className="bg-destructive" style={{ flexGrow: checks.breach }} />}
+            {checks.unknown > 0 && <span className="bg-amber-400" style={{ flexGrow: checks.unknown }} />}
+            {checks.fresh > 0 && <span className="bg-muted-foreground/25" style={{ flexGrow: checks.fresh }} />}
+            {checks.ok > 0 && <span className="bg-emerald-600 dark:bg-emerald-500" style={{ flexGrow: checks.ok }} />}
+          </div>
+          {rest.length > 0 && <span className="text-xs text-muted-foreground">{rest.join(", ")}</span>}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Where a watch is: waiting for its subject to ship, or how far into its window. */
+export function WatchProgress({ watch, now = Date.now() }: { watch: Pick<ScoutWatchBrief, "status" | "startedAt" | "closesAt">; now?: number }) {
+  if (watch.status === "pending" || !watch.startedAt || !watch.closesAt) {
+    return <span className="text-xs text-muted-foreground">Waits for the change to ship</span>;
+  }
+  const start = Date.parse(watch.startedAt);
+  const end = Date.parse(watch.closesAt);
+  const done = Math.min(1, Math.max(0, (now - start) / Math.max(1, end - start)));
+  const closed = now >= end;
+  return (
+    <div className="grid gap-1">
+      <div role="img" aria-label={`${Math.round(done * 100)}% of the window`} className="h-1 overflow-hidden rounded-full bg-muted">
+        <div className="h-full rounded-full bg-primary" style={{ width: `${done * 100}%` }} />
+      </div>
+      <span className="text-xs text-muted-foreground tabular-nums">
+        {closed ? `Window closed ${moment(watch.closesAt)}, verdict due` : `Window closes ${moment(watch.closesAt)}`}
+      </span>
+    </div>
+  );
+}
+
+function formatNum(n: number): string {
+  return Math.abs(n) >= 100 ? n.toFixed(0) : Math.abs(n) >= 10 ? n.toFixed(1) : n.toFixed(2).replace(/\.?0+$/, "");
+}
+
+/** A signal's numbers over the last day, against its limit. One of the page's two boxed elements. */
+export function SignalChart({ chart }: { chart: ScoutChart }) {
+  const { signal, points, watchKey } = chart;
+  const unit = signal.unit ?? "";
+  const breach = signal.status === "breach";
+  const color = breach ? "var(--destructive)" : "var(--chart-1)";
+  const config: ChartConfig = { num: { label: signal.name, color } };
+  const latest = points.at(-1)!;
+  const data = points.map((p) => ({ at: p.at, num: p.num }));
+  return (
+    <figure className="grid gap-2 rounded-xl border px-4 py-3">
+      <figcaption className="flex items-start justify-between gap-4">
+        <span className="grid min-w-0 gap-0.5">
+          <span className="truncate text-sm font-medium">{signal.name}</span>
+          <span className="truncate text-xs text-muted-foreground">{watchKey ?? "Standing signal"}, last 24 hours</span>
+        </span>
+        <span className={`shrink-0 text-sm font-semibold tabular-nums ${breach ? "text-destructive" : ""}`}>
+          {formatNum(latest.num)}
+          {unit}
+        </span>
+      </figcaption>
+      <ChartContainer config={config} className="aspect-auto h-32 w-full">
+        <AreaChart data={data} margin={{ left: 0, right: 4, top: 6, bottom: 0 }}>
+          <CartesianGrid vertical={false} strokeDasharray="2 4" />
+          <XAxis dataKey="at" hide />
+          <YAxis hide domain={["auto", "auto"]} />
+          <ChartTooltip
+            content={
+              <ChartTooltipContent
+                hideIndicator
+                labelFormatter={(_, payload) => {
+                  const at = payload?.[0]?.payload?.at as string | undefined;
+                  return at ? `${dayLabel(at)}, ${clockTime(at)}` : "";
+                }}
+                formatter={(value) => (
+                  <span className="font-mono font-medium tabular-nums">
+                    {formatNum(Number(value))}
+                    {unit}
+                  </span>
+                )}
+              />
+            }
+          />
+          {signal.limit !== null && <ReferenceLine y={signal.limit} stroke="var(--muted-foreground)" strokeOpacity={0.7} strokeDasharray="4 4" />}
+          <Area dataKey="num" type="monotone" stroke="var(--color-num)" fill="var(--color-num)" fillOpacity={0.12} strokeWidth={2} dot={points.length <= 12} />
+        </AreaChart>
+      </ChartContainer>
+      <div className="flex justify-between gap-3 text-xs text-muted-foreground tabular-nums">
+        <span>{moment(points[0]!.at)}</span>
+        <span>{signal.limit !== null ? `Limit ${formatNum(signal.limit)}${unit}` : "No limit set"}</span>
+        <span>Now</span>
+      </div>
+    </figure>
+  );
+}

@@ -1,18 +1,22 @@
-import type { Scout, ScoutDetail } from "@vector/shared";
+import type { Scout, ScoutDetail, ScoutsOverview } from "@vector/shared";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Navigate, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 import {
   deleteScout,
   fetchScout,
+  fetchScoutCharts,
+  fetchScoutPulse,
   fetchScouts,
+  fetchScoutsOverview,
+  fetchScoutWatches,
   runScoutNow,
   saveScoutNotebook,
   updateScout,
 } from "../api.ts";
 import { useApp } from "../app-context.ts";
 import { useStack } from "../lib/layout.ts";
-import { type ScoutActions, ScoutsView } from "../views/Scouts.tsx";
+import { type ScoutActions, type ScoutExtras, ScoutsView } from "../views/Scouts.tsx";
 
 /** Run an action; show a toast for the outcome. */
 async function attempt(done: string, fn: () => Promise<unknown>): Promise<void> {
@@ -32,6 +36,8 @@ export function ScoutsRoute() {
   const { scoutReloads, reloads } = useApp();
   const [scouts, setScouts] = useState<Scout[] | null>(null);
   const [detail, setDetail] = useState<ScoutDetail | null>(null);
+  const [overview, setOverview] = useState<ScoutsOverview | null>(null);
+  const [extras, setExtras] = useState<{ name: string; extras: ScoutExtras } | null>(null);
   const [bump, setBump] = useState(0);
   const refresh = useCallback(() => setBump((n) => n + 1), []);
   const stack = useStack("/scouts");
@@ -47,6 +53,36 @@ export function ScoutsRoute() {
       cancelled = true;
     };
   }, [scoutReloads, reloads, bump]);
+
+  // The overview only serves the list; it reloads with items and scouts.
+  useEffect(() => {
+    if (name) return;
+    let cancelled = false;
+    fetchScoutsOverview()
+      .then((o) => {
+        if (!cancelled) setOverview(o);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [name, scoutReloads, reloads, bump]);
+
+  useEffect(() => {
+    if (!name) {
+      setExtras(null);
+      return;
+    }
+    let cancelled = false;
+    Promise.all([fetchScoutPulse(name), fetchScoutCharts(name), fetchScoutWatches(name)])
+      .then(([{ pulse, needsYou }, charts, view]) => {
+        if (!cancelled) setExtras({ name, extras: { pulse, needsYou, charts, view } });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [name, scoutReloads, reloads, bump]);
 
   useEffect(() => {
     if (!name) {
@@ -103,7 +139,9 @@ export function ScoutsRoute() {
   return (
     <ScoutsView
       scouts={scouts}
+      overview={overview}
       focus={focus}
+      extras={extras && extras.name === name ? extras.extras : null}
       onSelect={select}
       onBack={stack.back}
       onCreate={() => navigate("/scouts/new")}

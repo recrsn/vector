@@ -1,3 +1,4 @@
+import { Button } from "@vector/ui/components/ui/button";
 import type { ScoutRunStatus, ScoutTimelineEvent } from "@vector/shared";
 import { Markdown } from "@vector/ui/components/Markdown.tsx";
 import { Priority } from "@vector/ui/components/Priority.tsx";
@@ -156,13 +157,22 @@ function Entry({ event, scoutName }: { event: ScoutTimelineEvent; scoutName: str
 }
 
 /** What the scout did and raised, newest first. Each entry opens to its details. */
-export function ScoutTimeline({ events, scoutName }: { events: ScoutTimelineEvent[]; scoutName: string }) {
+export function ScoutTimeline({ events, scoutName, limit }: { events: ScoutTimelineEvent[]; scoutName: string; limit?: number }) {
+  const [all, setAll] = useState(false);
   if (!events.length) return <p className="text-sm text-muted-foreground">Nothing yet. Runs, alerts and updates show here.</p>;
+  const shown = limit && !all ? events.slice(0, limit) : events;
   return (
-    <ol className="relative grid before:absolute before:top-2 before:bottom-2 before:left-2.5 before:w-px before:bg-border">
-      {events.map((e, i) => (
-        <Entry key={`${e.type}-${e.at}-${i}`} event={e} scoutName={scoutName} />
-      ))}
-    </ol>
+    <div className="grid gap-2">
+      <ol className="relative grid before:absolute before:top-2 before:bottom-2 before:left-2.5 before:w-px before:bg-border">
+        {shown.map((e, i) => (
+          <Entry key={`${e.type}-${e.at}-${i}`} event={e} scoutName={scoutName} />
+        ))}
+      </ol>
+      {limit && events.length > limit && (
+        <Button variant="link" size="sm" className="h-auto justify-self-start px-0 text-muted-foreground" onClick={() => setAll((v) => !v)}>
+          {all ? "Show fewer" : `Show all ${events.length} events`}
+        </Button>
+      )}
+    </div>
   );
 }

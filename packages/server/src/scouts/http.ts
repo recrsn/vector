@@ -4,11 +4,15 @@ import {
   ScoutThreadCreateSchema,
   ScoutThreadMessageInputSchema,
   ScoutTrackSignalInputSchema,
+  scoutSource,
   type ScoutDetail,
   type ScoutTrackSignalInput,
+  type ScoutsOverview,
+  type VectorItem,
 } from "@vector/shared";
 import { z } from "zod";
 import { VectorError, type VectorStore } from "../store.ts";
+import { scoutCharts, scoutPulses } from "./pulse.ts";
 import { scoutTimeline } from "./timeline.ts";
 import type { ScoutManager } from "./manager.ts";
 import type { SetupManager } from "./setup.ts";
@@ -60,6 +64,32 @@ export async function trackSignal(services: ScoutServices, scoutRef: string, inp
   return { scout: scout.name, watch: await store.watches.getWatch(scout.id, watch.id), signal, created, watchCreated, woke };
 }
 
+/** The viewer's zone as minutes east of UTC, from ?tz=; UTC when absent or bad. */
+function tzOf(url: URL): number {
+  const tz = Number(url.searchParams.get("tz") ?? 0);
+  return Number.isInteger(tz) && Math.abs(tz) <= 14 * 60 ? tz : 0;
+}
+
+const SEVERITY_ORDER = { P0: 0, P1: 1, P2: 2, info: 3 } as const;
+
+/** Pending decisions and firing alerts the scouts raised: decisions first, then by severity, newest first. */
+async function needsYou(vector: VectorStore, names: string[]): Promise<VectorItem[]> {
+  const lists = await Promise.all(
+    names.flatMap((name) => [
+      vector.listItems({ kind: "decision", status: "pending", source: scoutSource(name), limit: 50 }),
+      vector.listItems({ kind: "alert", status: "firing", source: scoutSource(name), limit: 50 }),
+    ]),
+  );
+  return lists
+    .flat()
+    .sort(
+      (a, b) =>
+        Number(a.kind === "alert") - Number(b.kind === "alert") ||
+        SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] ||
+        b.updatedAt.localeCompare(a.updatedAt),
+    );
+}
+
 /** Read the inbound webhook body as JSON, or as text when it is not JSON. */
 async function readTriggerBody(req: Request): Promise<unknown> {
   const text = await req.text();
@@ -90,6 +120,16 @@ export async function handleScoutApi(
       await manager.afterConfigChange(scout.id);
       return Response.json({ scout: await store.getScout(scout.id) }, { status: 201 });
     }
+  }
+
+  // An underscore cannot start a scout name, so this never hides a scout.
+  if (path === "/api/scouts/_overview" && req.method === "GET") {
+    const scouts = await store.listScouts();
+    const body: ScoutsOverview = {
+      pulses: await scoutPulses(store.database, tzOf(url)),
+      needsYou: await needsYou(vector, scouts.map((s) => s.name)),
+    };
+    return Response.json(body);
   }
 
   const m = path.match(/^\/api\/scouts\/([^/]+)(?:\/(.*))?$/);
@@ -146,6 +186,21 @@ export async function handleScoutApi(
     const body = await readTriggerBody(req);
     const res = await manager.dispatch(scout.id, { kind: "webhook", detail: { body } });
     return Response.json(res, { status: res.run ? 202 : 200 });
+  }
+
+  if (rest === "pulse" && req.method === "GET") {
+    const scout = await store.getScout(id);
+    const [pulse] = await scoutPulses(store.database, tzOf(url), Date.now(), scout.id);
+    return Response.json({ pulse, needsYou: await needsYou(vector, [scout.name]) });
+  }
+
+  if (rest === "charts" && req.method === "GET") {
+    const scout = await store.getScout(id);
+    const watches = await store.watches.listWatches(scout.id);
+    const open = watches.filter((w) => w.status === "pending" || w.status === "watching");
+    const signals = [...(await store.watches.standingSignals(scout.id)), ...open.flatMap((w) => w.signals)];
+    const charts = await scoutCharts(store.database, scout.id, signals, new Map(open.map((w) => [w.id, w.key])));
+    return Response.json({ charts });
   }
 
   if (rest === "watches" && req.method === "GET") {

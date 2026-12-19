@@ -264,6 +264,70 @@ export interface ScoutDetail extends Scout {
 }
 
 /** Every watch and standing signal of a scout, each signal with its recent results. */
+/**
+ * One day of a scout's history, in the viewer's time zone. The state is the
+ * worst thing that happened that day: a problem (an alert fired or a watch
+ * regressed), then needed (a decision asked or a run failed), then healthy
+ * (it ran), then idle (it did not run). Days before the scout existed are
+ * "before".
+ */
+export type ScoutDayState = "problem" | "needed" | "healthy" | "idle" | "before";
+
+export interface ScoutDay {
+  /** YYYY-MM-DD. */
+  day: string;
+  state: ScoutDayState;
+  runs: number;
+  failed: number;
+  /** Alert reports in a firing state. */
+  alerts: number;
+  decisions: number;
+  regressed: number;
+}
+
+/** Signal statuses counted: standing signals and those on open watches. */
+export interface ScoutChecks {
+  ok: number;
+  breach: number;
+  unknown: number;
+  /** Not checked yet. */
+  fresh: number;
+}
+
+export interface ScoutWatchBrief {
+  id: string;
+  key: string;
+  title: string;
+  status: "pending" | "watching";
+  startedAt: string | null;
+  closesAt: string | null;
+  checks: ScoutChecks;
+}
+
+export interface ScoutPulse {
+  scoutId: string;
+  /** Oldest first, one per day. */
+  history: ScoutDay[];
+  /** Healthy days over days it ran; null before it ran. */
+  healthyPercent: number | null;
+  /** Standing signals only. */
+  standing: ScoutChecks;
+  watches: ScoutWatchBrief[];
+}
+
+export interface ScoutsOverview {
+  pulses: ScoutPulse[];
+  /** Pending decisions and firing alerts the scouts raised, most urgent first. */
+  needsYou: VectorItem[];
+}
+
+/** One signal's numeric readings for a chart, oldest first. */
+export interface ScoutChart {
+  signal: ScoutSignal;
+  watchKey: string | null;
+  points: { at: string; num: number; status: string }[];
+}
+
 export interface ScoutWatchesView {
   /** Open watches, then the most recently closed. */
   watches: ScoutWatch[];

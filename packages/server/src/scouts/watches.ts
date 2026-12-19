@@ -49,6 +49,8 @@ function mapSignal(row: ScoutSignalRow): ScoutSignal {
     name: row.name,
     how: row.how,
     expect: row.expect,
+    unit: row.unit,
+    limit: row.limit_value,
     status: row.status as ScoutSignalStatus,
     lastValue: row.last_value,
     lastNote: row.last_note,
@@ -310,6 +312,8 @@ export class WatchStore {
           name: input.name,
           how: input.how ?? "",
           expect: input.expect ?? "",
+          unit: input.unit ?? null,
+          limit_value: input.limit ?? null,
           status: "new",
           last_value: null,
           last_note: null,
@@ -330,6 +334,8 @@ export class WatchStore {
         name: input.name,
         ...(input.how !== undefined ? { how: input.how } : {}),
         ...(input.expect !== undefined ? { expect: input.expect } : {}),
+        ...(input.unit !== undefined ? { unit: input.unit } : {}),
+        ...(input.limit !== undefined ? { limit_value: input.limit } : {}),
         ...(revive ? { status: "new", last_note: null } : {}),
         updated_at: now,
       })
@@ -394,6 +400,7 @@ export class WatchStore {
             at,
             status: check.status,
             value: check.value ?? null,
+            num: check.number ?? null,
             note: check.note ?? null,
           })
           .execute();
@@ -416,12 +423,12 @@ export class WatchStore {
   async observations(signalId: string, limit = 20): Promise<ScoutObservation[]> {
     const rows = await this.db
       .selectFrom("scout_observations")
-      .select(["at", "status", "value", "note", "run_id"])
+      .select(["at", "status", "value", "num", "note", "run_id"])
       .where("signal_id", "=", signalId)
       .orderBy("id", "desc")
       .limit(limit)
       .execute();
-    return rows.map((r) => ({ at: r.at, status: r.status as ScoutObservation["status"], value: r.value, note: r.note, runId: r.run_id }));
+    return rows.map((r) => ({ at: r.at, status: r.status as ScoutObservation["status"], value: r.value, num: r.num, note: r.note, runId: r.run_id }));
   }
 
   /** The latest results of many signals, newest first, in one query. */
@@ -430,13 +437,13 @@ export class WatchStore {
     if (!signalIds.length) return bySignal;
     const ranked = this.db
       .selectFrom("scout_observations")
-      .select(["signal_id", "at", "status", "value", "note", "run_id", sql<number>`row_number() over (partition by signal_id order by id desc)`.as("rn")])
+      .select(["signal_id", "at", "status", "value", "num", "note", "run_id", sql<number>`row_number() over (partition by signal_id order by id desc)`.as("rn")])
       .where("signal_id", "in", signalIds)
       .as("ranked");
     const rows = await this.db.selectFrom(ranked).selectAll().where("rn", "<=", limit).orderBy("signal_id").orderBy("rn").execute();
     for (const r of rows) {
       const list = bySignal.get(r.signal_id) ?? [];
-      list.push({ at: r.at, status: r.status as ScoutObservation["status"], value: r.value, note: r.note, runId: r.run_id });
+      list.push({ at: r.at, status: r.status as ScoutObservation["status"], value: r.value, num: r.num, note: r.note, runId: r.run_id });
       bySignal.set(r.signal_id, list);
     }
     return bySignal;

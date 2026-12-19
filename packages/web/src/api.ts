@@ -3,7 +3,10 @@ import type {
   ItemKind,
   Resolution,
   Scout,
+  ScoutChart,
   ScoutDetail,
+  ScoutPulse,
+  ScoutsOverview,
   ScoutWatchesView,
   ScoutNotebookRevision,
   ScoutRun,
@@ -121,6 +124,21 @@ const scoutPath = (id: string) => `/api/scouts/${encodeURIComponent(id)}`;
 
 export async function fetchScouts(): Promise<Scout[]> {
   return (await send<{ scouts: Scout[] }>("GET", "/api/scouts", undefined, "Could not load scouts.")).scouts;
+}
+
+/** The viewer's zone in minutes east of UTC, so history days break at local midnight. */
+const tz = () => -new Date().getTimezoneOffset();
+
+export async function fetchScoutsOverview(): Promise<ScoutsOverview> {
+  return send<ScoutsOverview>("GET", `/api/scouts/_overview?tz=${tz()}`, undefined, "Could not load the scouts overview.");
+}
+
+export async function fetchScoutPulse(id: string): Promise<{ pulse: ScoutPulse; needsYou: VectorItem[] }> {
+  return send("GET", `${scoutPath(id)}/pulse?tz=${tz()}`, undefined, "Could not load the scout's history.");
+}
+
+export async function fetchScoutCharts(id: string): Promise<ScoutChart[]> {
+  return (await send<{ charts: ScoutChart[] }>("GET", `${scoutPath(id)}/charts`, undefined, "Could not load the charts.")).charts;
 }
 
 export async function fetchScout(id: string): Promise<ScoutDetail> {

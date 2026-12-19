@@ -16,6 +16,8 @@ const signal = z.object({
     .optional()
     .describe("The recipe that reads it: the MCP tool and its arguments, the command, the query or the URL. Precise enough to repeat without searching."),
   expect: z.string().optional().describe("The healthy result, such as below 0.5% over 15 minutes."),
+  unit: z.string().nullable().optional().describe("When the signal reads a number: its unit, such as %, ms or req/s."),
+  limit: z.number().nullable().optional().describe("When the signal reads a number: the value that must not be crossed, in the unit, such as 0.5. Charts draw it."),
 });
 
 const watchKey = z
@@ -129,6 +131,7 @@ export function checkTool(host: { recordChecks(input: Record<string, unknown>): 
             signalId: z.string(),
             status: z.enum(["ok", "breach", "unknown"]),
             value: z.string().optional().describe("The reading, such as 0.21%."),
+            number: z.number().optional().describe("When the reading is a number: that number alone, in the signal's unit, such as 0.21. Charts use it."),
             note: z.string().optional().describe("Context, or why it could not be read."),
           }),
         )

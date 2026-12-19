@@ -15,7 +15,7 @@ import {
   TraceTitle,
 } from "@vector/ui/components/ui/trace";
 import { cn } from "cn";
-import { ArrowUp, Check, CircleAlert, CircleCheck, Square, Wrench } from "lucide-react";
+import { ArrowUp, Check, CircleAlert, CircleCheck, Minus, Square, Wrench } from "lucide-react";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { fetchScoutRun } from "../api.ts";
@@ -210,6 +210,7 @@ export function ScoutConversation({
   since = 0,
   onSend,
   onStop,
+  onMinimize,
 }: {
   /** Null until the first message starts a thread. */
   thread: ScoutThread | null;
@@ -229,6 +230,8 @@ export function ScoutConversation({
   since?: number;
   onSend: (message: string) => Promise<void>;
   onStop: () => Promise<void>;
+  /** Floating only: fold the box into a button. */
+  onMinimize?: () => void;
 }) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
@@ -357,6 +360,11 @@ export function ScoutConversation({
               className="max-h-40 min-h-0 py-3.5 pl-5 text-[0.9375rem]"
             />
             <InputGroupAddon align="inline-end" className="self-end pb-2 pr-2">
+              {onMinimize && (
+                <InputGroupButton size="icon-sm" variant="ghost" className="size-9 rounded-full" aria-label="Hide the message box" onClick={onMinimize}>
+                  <Minus />
+                </InputGroupButton>
+              )}
               {running ? (
                 <InputGroupButton size="icon-sm" variant="outline" className="size-9 rounded-full" aria-label="Stop Claude" onClick={() => void onStop()}>
                   <Square />

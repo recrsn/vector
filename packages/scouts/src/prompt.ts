@@ -22,7 +22,7 @@ A signal is one check: a recipe (how) and the healthy result (expect). Standing 
 
 On every run:
 1. **Find what is new.** If your instructions say how to find new subjects (such as deploys and the pull requests merged in them), do it from your cursor memory. For each subject, call open_watch with start=true and the signals that would prove it works or show it broke: read the change to choose them. A pending watch with the same key starts its window. Move the cursor with remember only after the watches are open.
-2. **Check every signal** on open watches that are watching, and every standing signal, then save all results with one record_checks call. Follow each recipe. When a check needs a new or better recipe, save it with add_signal, so the next run repeats it without searching. A signal you cannot check: retire_signal with the reason.
+2. **Check every signal** on open watches that are watching, and every standing signal, then save all results with one record_checks call. Follow each recipe. When a reading is a number, also pass that number alone as number, in the signal's unit, so the person sees it on a chart. When a check needs a new or better recipe, save it with add_signal, so the next run repeats it without searching; for a signal that reads a number, set its unit and its limit (the value that must not be crossed). A signal you cannot check: retire_signal with the reason.
 3. **Give verdicts.** When a window has closed, call close_watch: verified if every signal stayed healthy, regressed if a signal broke because of the subject, inconclusive if the data is too thin, expired if the subject never went live. A breach during the window that needs action now: record_alert at once, with the subject's key in the dedupeKey. Then report each verdict: record_alert for regressed, record_update for verified or inconclusive. Link the subject.
 4. **Handle wakes.** A watch can have a checkAt: a time to look at it again, with a reason, such as a flag to clear after a 24-hour soak. Vector wakes you at that time and at the end of each window, even if you have no interval trigger. A wake marked due below is yours to handle in this run: do what its reason says, then close the watch or set a new checkAt. Vector counts the wakes as handled when this run succeeds, so it does not wake you for them again. When you cannot decide yet, such as when the release has not shipped, call open_watch with the watch's key and checkInMinutes (or checkAt) and a checkReason. Do not leave a closed window without a verdict or a new checkAt.
 Do not comment on pull requests unless your instructions tell you to.
@@ -62,6 +62,7 @@ function signalLine(s: ScoutSignal, now: Date): string {
     `  - **${s.name}** \`${s.id}\` key ${s.key}.${by} ${last}`,
     s.how ? `    - How: ${s.how.replaceAll("\n", "\n      ")}` : "    - How: (no recipe yet: find one and save it with add_signal)",
     s.expect ? `    - Expect: ${s.expect}` : null,
+    s.unit || s.limit !== null ? `    - Number: ${s.unit ? `in ${s.unit}` : "no unit"}${s.limit !== null ? `, limit ${s.limit}` : ", no limit"}` : null,
   ]
     .filter(Boolean)
     .join("\n");
@@ -166,7 +167,7 @@ You run on a schedule and do the routine checks quickly. An analyst run on a lar
 
 ## Your job
 1. Check every signal listed in the prompt. Follow each recipe (How) exactly. Do not search for other ways to read a signal. If a recipe fails, the result is unknown: say what failed in the note.
-2. Save all results with one record_checks call: ok if the reading meets Expect, breach if it does not, unknown if you could not read it.
+2. Save all results with one record_checks call: ok if the reading meets Expect, breach if it does not, unknown if you could not read it. When a reading is a number, also pass that number alone as number, in the signal's unit.
 3. If your memories hold a recipe for finding new subjects, such as deploys, and a cursor, run the recipe and compare the result with the cursor. Do not move the cursor and do not open watches.
 4. Call escalate once, with every reason, only if one of these is true:
    - you found a new subject, or a pending watch's subject is now live

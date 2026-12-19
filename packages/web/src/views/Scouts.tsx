@@ -1,17 +1,31 @@
-import type { Scout, ScoutDetail, ScoutTrigger } from "@vector/shared";
+import {
+  scoutSource,
+  type Scout,
+  type ScoutChart,
+  type ScoutDetail,
+  type ScoutPulse,
+  type ScoutsOverview,
+  type ScoutTrigger,
+  type ScoutWatchBrief,
+  type ScoutWatchesView,
+  type VectorItem,
+} from "@vector/shared";
 import { Markdown } from "@vector/ui/components/Markdown.tsx";
+import { Priority } from "@vector/ui/components/Priority.tsx";
+import { Alert, AlertTitle } from "@vector/ui/components/ui/alert";
 import { Button } from "@vector/ui/components/ui/button";
 import { Textarea } from "@vector/ui/components/ui/textarea";
 import { clockTime, timeAgo } from "@vector/ui/lib/format.ts";
-import { Pause, Pencil, Play, Power, Plus, Settings2, Siren, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { ChevronRight, CircleAlert, Pause, Pencil, Play, Plus, Power, Settings2, Trash2 } from "lucide-react";
+import { type ReactNode, useEffect, useState } from "react";
 import { Link } from "react-router";
 import { PageHeader } from "../components/PageHeader.tsx";
 import { BackBar } from "./Inbox.tsx";
 import { NOTEBOOK_BLOCKS, NOTEBOOK_GROUPS } from "./NotebookViz.tsx";
 import { ScoutChat } from "./ScoutChat.tsx";
+import { CheckBar, HistoryLegend, HistoryStrip, SignalChart, totalChecks, WatchProgress } from "./ScoutPulse.tsx";
 import { ScoutTimeline } from "./ScoutTimeline.tsx";
-import { moment, WatchSummaryRow } from "./Watches.tsx";
+import { moment, SignalRow } from "./Watches.tsx";
 
 export function triggerLabel(t: ScoutTrigger): string {
   if (t.kind === "interval") {
@@ -25,101 +39,175 @@ export function triggerLabel(t: ScoutTrigger): string {
   return `On ${what} ${t.changes.join("/")}`;
 }
 
-/** Most urgent first: firing alerts by severity, then failures, then running, then the rest. */
-function urgency(s: Scout): number {
-  if (s.alerts.firing) return { P0: 0, P1: 1, P2: 2, info: 3 }[s.alerts.severity ?? "info"];
-  if (s.enabled && (s.lastRunStatus === "failed" || s.lastRunStatus === "interrupted")) return 4;
-  if (s.status !== "idle") return 5;
-  if (s.alerts.acknowledged) return 6;
-  return s.enabled ? 7 : 8;
+/** Pending decisions a scout raised, from the overview's "Needs you" items. */
+function decisionsOf(scout: Scout, needsYou: VectorItem[]): number {
+  return needsYou.filter((i) => i.kind === "decision" && i.source === scoutSource(scout.name)).length;
 }
 
-/** The scout's health in a few words, and how loud to show it. */
-function health(s: Scout): { text: string; tone: "live" | "bad" | "quiet" | "ok" } {
+/** Most urgent first: firing alerts by severity, then decisions, failures, running, then the rest. */
+function urgency(s: Scout, needs: number): number {
+  if (s.alerts.firing) return { P0: 0, P1: 1, P2: 2, info: 3 }[s.alerts.severity ?? "info"];
+  if (needs) return 4;
+  if (s.enabled && (s.lastRunStatus === "failed" || s.lastRunStatus === "interrupted")) return 5;
+  if (s.status !== "idle") return 6;
+  if (s.alerts.acknowledged) return 7;
+  return s.enabled ? 8 : 9;
+}
+
+type Tone = "live" | "bad" | "warn" | "quiet" | "ok";
+
+/** The scout's state in a word or two, and how loud to show it. */
+function health(s: Scout, needs = 0): { text: string; tone: Tone } {
+  if (s.alerts.firing) return { text: "Alerting", tone: "bad" };
+  if (needs) return { text: "Needs you", tone: "warn" };
   if (s.status === "running") return { text: "Running now", tone: "live" };
   if (s.status === "queued") return { text: "Queued", tone: "live" };
-  const failed = s.lastRunStatus === "failed" || s.lastRunStatus === "interrupted";
-  if (failed && s.lastRunAt) return { text: `Run ${s.lastRunStatus} ${timeAgo(s.lastRunAt)}`, tone: "bad" };
+  if (s.lastRunStatus === "failed" || s.lastRunStatus === "interrupted") return { text: `Last run ${s.lastRunStatus}`, tone: "bad" };
   if (!s.enabled) return { text: "Paused", tone: "quiet" };
-  if (s.lastRunAt) return { text: `Checked ${timeAgo(s.lastRunAt)}`, tone: "ok" };
+  if (s.openWatches > 0) return { text: "Watching", tone: "live" };
+  if (s.lastRunAt) return { text: "Healthy", tone: "ok" };
   return { text: "Not run yet", tone: "quiet" };
 }
 
-const HEALTH_TONE = {
+const HEALTH_TONE: Record<Tone, string> = {
   live: "text-primary",
   bad: "text-destructive",
+  warn: "text-amber-700 dark:text-amber-400",
   quiet: "text-muted-foreground",
-  ok: "text-muted-foreground",
-} as const;
+  ok: "text-emerald-700 dark:text-emerald-400",
+};
 
-const DOT_TONE = {
-  live: "bg-primary animate-pulse motion-reduce:animate-none",
+const DOT_TONE: Record<Tone, string> = {
+  live: "bg-primary",
   bad: "bg-destructive",
+  warn: "bg-amber-400",
   quiet: "bg-muted-foreground/40",
-  ok: "bg-emerald-500",
-} as const;
+  ok: "bg-emerald-600 dark:bg-emerald-500",
+};
 
-/** Red when the scout has firing alerts; quiet when they are only acknowledged. */
-function AlertFlag({ scout }: { scout: Scout }) {
-  const { firing, acknowledged, severity } = scout.alerts;
-  if (firing) {
-    return (
-      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-destructive px-2 py-0.5 text-xs font-medium text-white dark:text-background">
-        <Siren className="size-3" />
-        {severity && severity !== "info" ? `${severity} ` : ""}
-        {firing} firing
-      </span>
-    );
-  }
-  if (acknowledged) {
-    return (
-      <span className="inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-xs text-muted-foreground">
-        <Siren className="size-3" />
-        {acknowledged} acknowledged
-      </span>
-    );
-  }
-  return null;
+function StateLabel({ state, className = "" }: { state: { text: string; tone: Tone }; className?: string }) {
+  return (
+    <span className={`inline-flex shrink-0 items-center gap-1.5 text-sm ${HEALTH_TONE[state.tone]} ${className}`}>
+      <span className={`size-2 rounded-full ${DOT_TONE[state.tone]}`} aria-hidden />
+      {state.text}
+    </span>
+  );
 }
 
-function ScoutRow({ scout, onSelect }: { scout: Scout; onSelect: (name: string) => void }) {
-  const h = health(scout);
-  const alerting = scout.alerts.firing + scout.alerts.acknowledged > 0;
-  const runs = scout.triggers.length ? scout.triggers.map(triggerLabel).join(", ") : "Manual only";
+/** When it runs, in a few words. */
+function schedule(s: Scout): string {
+  const runs = s.triggers.length ? s.triggers.map(triggerLabel).join(", ") : "Manual only";
+  return s.enabled && s.nextRunAt ? `${runs}, next ${clockTime(s.nextRunAt)}` : runs;
+}
+
+/** One sentence for the whole page: what is wrong, or that nothing is. */
+function statusSentence(scouts: Scout[], needsYou: VectorItem[]): { text: string; tone: Tone } {
+  const alerting = scouts.filter((s) => s.alerts.firing > 0).length;
+  const needing = scouts.filter((s) => decisionsOf(s, needsYou) > 0).length;
+  const failing = scouts.filter((s) => s.enabled && (s.lastRunStatus === "failed" || s.lastRunStatus === "interrupted")).length;
+  const parts = [
+    alerting ? `${alerting} scout${alerting === 1 ? "" : "s"} alerting` : null,
+    needing ? `${needing} need${needing === 1 ? "s" : ""} you` : null,
+    failing ? `${failing} with a failed last run` : null,
+  ].filter(Boolean);
+  if (parts.length) {
+    const text = parts.join(", ");
+    return { text: `${text[0]!.toUpperCase()}${text.slice(1)}.`, tone: alerting || failing ? "bad" : "warn" };
+  }
+  const on = scouts.filter((s) => s.enabled).length;
+  return on ? { text: `All ${on} active scout${on === 1 ? " is" : "s are"} healthy.`, tone: "ok" } : { text: "Every scout is paused.", tone: "quiet" };
+}
+
+/** An item a scout raised that waits on the person, with the one action that opens it. */
+function NeedsYouRow({ item, scoutTitle }: { item: VectorItem; scoutTitle: string | null }) {
+  const alert = item.kind === "alert";
   return (
-    <li>
-      <button
-        type="button"
-        onClick={() => onSelect(scout.name)}
-        className="grid w-full grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 rounded-xl px-4 py-3 text-left outline-none hover:bg-accent/50 focus-visible:ring-3 focus-visible:ring-ring/30 sm:grid-cols-[auto_minmax(0,1fr)_auto]"
+    <li className="grid gap-x-6 gap-y-2 py-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
+      <div className="grid min-w-0 gap-1">
+        {scoutTitle && <span className="text-xs text-muted-foreground">{scoutTitle}</span>}
+        <span className="text-sm font-medium text-pretty">{item.title}</span>
+        <span className="line-clamp-2 text-sm text-ink-soft text-pretty">{item.summary}</span>
+        <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+          <Priority severity={item.severity} />
+          <span>{alert ? "Alert firing" : "Decision"}</span>
+          <span className="tabular-nums">{timeAgo(alert ? item.lastSeenAt : item.createdAt)}</span>
+        </span>
+      </div>
+      <Button
+        size="sm"
+        variant={alert ? "destructive" : "outline"}
+        className="justify-self-start sm:justify-self-end"
+        nativeButton={false}
+        render={<Link to={alert ? `/alerts/${item.id}` : `/items/${item.id}`} />}
       >
-        <span className={`mt-1.5 size-2.5 rounded-full ${DOT_TONE[h.tone]}`} role="img" aria-label={h.text} />
-        <span className="grid min-w-0 gap-0.5">
-          <span className="flex min-w-0 items-center gap-2">
-            <span className={`truncate font-medium ${scout.enabled ? "" : "text-muted-foreground"}`}>{scout.title}</span>
-            <AlertFlag scout={scout} />
-          </span>
-          {alerting && scout.alerts.title ? (
-            <span className="truncate text-sm text-ink-soft">{scout.alerts.title}</span>
-          ) : scout.lastRunSummary ? (
-            <span className="truncate text-sm text-muted-foreground">{scout.lastRunSummary}</span>
-          ) : scout.description ? (
-            <span className="truncate text-sm text-muted-foreground">{scout.description}</span>
-          ) : null}
-        </span>
-        <span className="col-start-2 flex flex-wrap gap-x-3 text-xs sm:col-start-3 sm:row-start-1 sm:grid sm:justify-items-end sm:gap-0.5">
-          <span className={`${HEALTH_TONE[h.tone]} tabular-nums`}>{h.text}</span>
-          <span className="text-muted-foreground tabular-nums">
-            {scout.enabled && scout.nextRunAt ? `${runs}, next ${clockTime(scout.nextRunAt)}` : runs}
-          </span>
-          {scout.openWatches > 0 && (
-            <span className="text-muted-foreground tabular-nums">
-              {scout.openWatches} open watch{scout.openWatches === 1 ? "" : "es"}
-              {scout.enabled && scout.nextWakeAt ? `, wakes ${moment(scout.nextWakeAt)}` : ""}
-            </span>
+        {alert ? "Investigate" : "Decide"}
+      </Button>
+    </li>
+  );
+}
+
+/** A scout's open watches, folded under its row. */
+function WatchList({ scout, watches }: { scout: Scout; watches: ScoutWatchBrief[] }) {
+  return (
+    <details className="group/watches">
+      <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded-md text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/30 [&::-webkit-details-marker]:hidden">
+        <ChevronRight className="size-4 transition-transform group-open/watches:rotate-90 motion-reduce:transition-none" />
+        {watches.length} open watch{watches.length === 1 ? "" : "es"}
+      </summary>
+      <ul className="mt-2 ml-2 grid divide-y border-l pl-4">
+        {watches.map((w) => (
+          <li key={w.id} className="grid gap-x-6 gap-y-2 py-3 sm:grid-cols-[minmax(0,1fr)_14rem]">
+            <div className="grid min-w-0 gap-1">
+              <Link to={`/scouts/${scout.name}/watches#watch-${w.id}`} className="truncate text-sm hover:underline">
+                {w.title}
+              </Link>
+              <span className="truncate font-mono text-xs text-muted-foreground">{w.key}</span>
+              <WatchProgress watch={w} />
+            </div>
+            <CheckBar checks={w.checks} label="Checks" />
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+function ScoutRow({ scout, pulse, needs, onSelect }: { scout: Scout; pulse: ScoutPulse | undefined; needs: number; onSelect: (name: string) => void }) {
+  const state = health(scout, needs);
+  const alerting = scout.alerts.firing + scout.alerts.acknowledged > 0;
+  const line = alerting && scout.alerts.title ? scout.alerts.title : (scout.lastRunSummary ?? scout.description);
+  return (
+    <li className="grid gap-3 py-5">
+      <div className="relative grid gap-x-8 gap-y-3 sm:grid-cols-[minmax(0,1fr)_14rem]">
+        <div className="grid min-w-0 gap-1.5">
+          <div className="flex items-baseline justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => onSelect(scout.name)}
+              className={`min-w-0 truncate text-left font-medium outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-3 focus-visible:after:ring-ring/30 hover:underline ${scout.enabled ? "" : "text-muted-foreground"}`}
+            >
+              {scout.title}
+            </button>
+            <StateLabel state={state} className="sm:hidden" />
+          </div>
+          {line && <p className={`line-clamp-2 text-sm text-pretty ${alerting ? "text-ink-soft" : "text-muted-foreground"}`}>{line}</p>}
+          <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground tabular-nums">
+            <span>{schedule(scout)}</span>
+            {scout.lastRunAt && <span>Checked {timeAgo(scout.lastRunAt)}</span>}
+            {scout.enabled && scout.nextWakeAt && <span>Wakes {moment(scout.nextWakeAt)}</span>}
+          </p>
+          {pulse && (
+            <div className="mt-1">
+              <HistoryStrip pulse={pulse} />
+            </div>
           )}
-        </span>
-      </button>
+        </div>
+        <div className="grid content-start gap-3">
+          <StateLabel state={state} className="hidden justify-self-end sm:inline-flex" />
+          {pulse && totalChecks(pulse.standing) > 0 && <CheckBar checks={pulse.standing} label="Standing signals" />}
+        </div>
+      </div>
+      {pulse && pulse.watches.length > 0 && <WatchList scout={scout} watches={pulse.watches} />}
     </li>
   );
 }
@@ -171,37 +259,6 @@ function Notebook({ scout, onSave }: { scout: ScoutDetail; onSave: (bodyMd: stri
   );
 }
 
-/** Open watches in a line each, and a way to every signal the scout tracks. */
-function WatchesSummary({ scout }: { scout: ScoutDetail }) {
-  const open = scout.watches.filter((w) => w.status === "pending" || w.status === "watching");
-  const standing = scout.standing.filter((s) => s.status !== "retired").length;
-  if (!open.length && !standing && !scout.watches.length) return null;
-  return (
-    <section className="grid gap-3">
-      <div className="flex items-baseline gap-3">
-        <h3 className="text-sm font-medium">Watches</h3>
-        <span className="text-xs text-muted-foreground">
-          {open.length} open, {standing} standing signal{standing === 1 ? "" : "s"}
-        </span>
-        <Link
-          to={`/scouts/${scout.name}/watches`}
-          aria-label="View all watches and signals"
-          className="ml-auto shrink-0 text-sm text-primary underline-offset-2 hover:underline"
-        >
-          View all
-        </Link>
-      </div>
-      {open.length > 0 && (
-        <ul className="grid divide-y rounded-2xl border">
-          {open.map((w) => (
-            <WatchSummaryRow key={w.id} watch={w} />
-          ))}
-        </ul>
-      )}
-    </section>
-  );
-}
-
 export interface ScoutActions {
   toggle: (scout: Scout, enabled: boolean) => Promise<void>;
   run: (scout: Scout) => Promise<void>;
@@ -209,16 +266,110 @@ export interface ScoutActions {
   saveNotebook: (scout: Scout, bodyMd: string) => Promise<void>;
 }
 
-function ScoutPane({ scout, actions }: { scout: ScoutDetail; actions: ScoutActions }) {
+/** What the detail screen loads beside the scout itself. */
+export interface ScoutExtras {
+  pulse: ScoutPulse;
+  needsYou: VectorItem[];
+  charts: ScoutChart[];
+  view: ScoutWatchesView;
+}
+
+const SIGNAL_ORDER = { breach: 0, unknown: 1, new: 2, ok: 3, retired: 4 } as const;
+/** Signals that need no attention fold away past this many. */
+const QUIET_VISIBLE = 3;
+
+/** Up to two charts, then every live signal: trouble first, the healthy ones folded. */
+function Signals({ scout, extras }: { scout: ScoutDetail; extras: ScoutExtras }) {
+  const [showAll, setShowAll] = useState(false);
+  const open = extras.view.watches.filter((w) => w.status === "pending" || w.status === "watching");
+  const rows = [
+    ...extras.view.standing.map((signal) => ({ signal, source: "Standing" })),
+    ...open.flatMap((w) => w.signals.map((signal) => ({ signal, source: w.key }))),
+  ]
+    .filter((r) => r.signal.status !== "retired")
+    .sort((a, b) => SIGNAL_ORDER[a.signal.status] - SIGNAL_ORDER[b.signal.status]);
+  const loud = rows.filter((r) => r.signal.status === "breach" || r.signal.status === "unknown");
+  const quiet = rows.length - loud.length;
+  const shown = showAll ? rows : rows.slice(0, loud.length + Math.min(quiet, QUIET_VISIBLE));
+  const checks = { ok: 0, breach: 0, unknown: 0, fresh: 0 };
+  for (const { signal } of rows) {
+    if (signal.status === "new") checks.fresh += 1;
+    else if (signal.status !== "retired") checks[signal.status] += 1;
+  }
+  return (
+    <section aria-labelledby="scout-signals" className="grid gap-4">
+      <div className="flex items-baseline gap-3 border-b pb-2">
+        <h3 id="scout-signals" className="font-heading text-base font-semibold">
+          Signals
+        </h3>
+        <span className="text-sm text-muted-foreground tabular-nums">
+          {totalChecks(checks) ? `${checks.ok} of ${totalChecks(checks)} passing` : "None yet"}
+        </span>
+        <Link to={`/scouts/${scout.name}/watches`} className="ml-auto shrink-0 text-sm text-primary underline-offset-2 hover:underline">
+          All watches and signals
+        </Link>
+      </div>
+      {extras.charts.length > 0 && (
+        <div className={`grid gap-4 ${extras.charts.length > 1 ? "md:grid-cols-2" : ""}`}>
+          {extras.charts.map((c) => (
+            <SignalChart key={c.signal.id} chart={c} />
+          ))}
+        </div>
+      )}
+      {rows.length ? (
+        <ul className="-mx-4 grid divide-y">
+          {shown.map((r) => (
+            <SignalRow key={r.signal.id} signal={r.signal} source={r.source} />
+          ))}
+        </ul>
+      ) : (
+        <p className="text-sm text-muted-foreground">No signals yet. The scout adds them as it learns what to check.</p>
+      )}
+      {rows.length > shown.length || showAll ? (
+        <Button variant="link" size="sm" className="h-auto justify-self-start px-0 text-muted-foreground" onClick={() => setShowAll((v) => !v)}>
+          {showAll ? "Show fewer" : `Show ${rows.length - shown.length} more healthy or unchecked signals`}
+        </Button>
+      ) : null}
+    </section>
+  );
+}
+
+function SectionHeading({ id, title, aside }: { id: string; title: string; aside?: ReactNode }) {
+  return (
+    <div className="flex items-baseline gap-3 border-b pb-2">
+      <h3 id={id} className="font-heading text-base font-semibold">
+        {title}
+      </h3>
+      {aside && <span className="ml-auto text-sm text-muted-foreground">{aside}</span>}
+    </div>
+  );
+}
+
+function ScoutPane({ scout, extras, actions }: { scout: ScoutDetail; extras: ScoutExtras | null; actions: ScoutActions }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const busy = scout.status !== "idle";
-  const h = health(scout);
+  const decisions = extras ? decisionsOf(scout, extras.needsYou) : 0;
+  const state = health(scout, decisions);
+  const headline = scout.alerts.firing && scout.alerts.title ? scout.alerts.title : scout.lastRunSummary;
+  // Not every scout verifies things: a triage scout has no signals or watches, so those sections stay away.
+  const usesSignals = !!extras && (extras.view.standing.length > 0 || extras.view.watches.some((w) => w.signals.length > 0));
+  const usesWatches = !!extras && extras.view.watches.length > 0;
   return (
-    <article className="grid gap-6 pb-32">
-      <header className="grid gap-2">
+    <article className="grid gap-8 pb-32">
+      {decisions > 0 && (
+        <Alert className="border-amber-400/60 bg-amber-50 text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+          <CircleAlert />
+          <AlertTitle className="flex flex-wrap gap-x-3">
+            {decisions === 1 ? "1 decision waits for you." : `${decisions} decisions wait for you.`}
+            <Link to="/" className="underline underline-offset-2">
+              Open the Inbox
+            </Link>
+          </AlertTitle>
+        </Alert>
+      )}
+      <header className="grid gap-3">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <h2 className="font-heading text-xl font-semibold tracking-tight">{scout.title}</h2>
-          <AlertFlag scout={scout} />
           <div className="ml-auto flex items-center gap-1">
             <Button size="sm" onClick={() => void actions.run(scout)}>
               <Play />
@@ -248,20 +399,65 @@ function ScoutPane({ scout, actions }: { scout: ScoutDetail; actions: ScoutActio
             )}
           </div>
         </div>
-        <p className="flex flex-wrap items-center gap-x-3 text-sm">
-          <span className={HEALTH_TONE[h.tone]}>{h.text}</span>
-          <span className="text-muted-foreground">
-            {scout.triggers.length ? scout.triggers.map(triggerLabel).join(", ") : "Manual only"}
-            {scout.enabled && scout.nextRunAt ? `, next at ${clockTime(scout.nextRunAt)}` : ""}
-          </span>
+        <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground tabular-nums">
+          <StateLabel state={state} />
+          <span>{schedule(scout)}</span>
+          {scout.lastRunAt && <span>Checked {timeAgo(scout.lastRunAt)}</span>}
+          {scout.enabled && scout.nextWakeAt && <span>Wakes {moment(scout.nextWakeAt)}</span>}
         </p>
-        {scout.description && <p className="text-sm text-ink-soft">{scout.description}</p>}
+        {headline && <p className="max-w-[68ch] text-lg leading-snug text-pretty">{headline}</p>}
+        {scout.description && <p className="max-w-[68ch] text-sm text-muted-foreground text-pretty">{scout.description}</p>}
       </header>
-      <Notebook scout={scout} onSave={(md) => actions.saveNotebook(scout, md)} />
-      <WatchesSummary scout={scout} />
-      <section className="grid gap-3">
-        <h3 className="text-sm font-medium">Timeline</h3>
-        <ScoutTimeline events={scout.timeline} scoutName={scout.name} />
+
+      {extras && usesSignals && <Signals scout={scout} extras={extras} />}
+
+      {extras && (
+        <section aria-labelledby="scout-history" className="grid gap-3">
+          <SectionHeading id="scout-history" title="History" aside="Last 30 days" />
+          <HistoryStrip pulse={extras.pulse} />
+          <HistoryLegend withBefore={extras.pulse.history.some((d) => d.state === "before")} />
+        </section>
+      )}
+
+      <div className={`grid gap-8 ${usesWatches ? "lg:grid-cols-2" : ""}`}>
+        {usesWatches && extras && (
+          <section aria-labelledby="scout-watches" className="grid content-start gap-3">
+            <SectionHeading id="scout-watches" title="Watches" aside={`${extras.pulse.watches.length} open`} />
+            {extras.pulse.watches.length > 0 ? (
+              <ul className="grid divide-y">
+                {extras.pulse.watches.map((w) => (
+                  <li key={w.id} className="grid gap-2 py-3">
+                    <div className="flex items-baseline justify-between gap-3">
+                      <Link to={`/scouts/${scout.name}/watches#watch-${w.id}`} className="min-w-0 truncate text-sm font-medium hover:underline">
+                        {w.title}
+                      </Link>
+                      <span className="shrink-0 text-xs text-muted-foreground">{w.status === "pending" ? "Waiting to ship" : "Watching"}</span>
+                    </div>
+                    <span className="truncate font-mono text-xs text-muted-foreground">{w.key}</span>
+                    <WatchProgress watch={w} />
+                    <CheckBar checks={w.checks} label="Checks" />
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                No open watches.{" "}
+                <Link to={`/scouts/${scout.name}/watches`} className="text-primary underline-offset-2 hover:underline">
+                  See closed watches
+                </Link>
+              </p>
+            )}
+          </section>
+        )}
+        <section aria-labelledby="scout-timeline" className="grid content-start gap-3">
+          <SectionHeading id="scout-timeline" title="Timeline" />
+          <ScoutTimeline events={scout.timeline} scoutName={scout.name} limit={12} />
+        </section>
+      </div>
+
+      <section aria-labelledby="scout-notebook" className="grid gap-3">
+        <SectionHeading id="scout-notebook" title="Notebook" />
+        <Notebook scout={scout} onSave={(md) => actions.saveNotebook(scout, md)} />
       </section>
       <ScoutChat key={scout.id} scout={scout} />
     </article>
@@ -270,15 +466,19 @@ function ScoutPane({ scout, actions }: { scout: ScoutDetail; actions: ScoutActio
 
 export function ScoutsView({
   scouts,
+  overview,
   focus,
+  extras,
   onSelect,
   onBack,
   onCreate,
   actions,
 }: {
   scouts: Scout[];
+  overview: ScoutsOverview | null;
   /** The open scout; null shows the list. */
   focus: ScoutDetail | null;
+  extras: ScoutExtras | null;
   onSelect: (name: string) => void;
   onBack: () => void;
   onCreate: () => void;
@@ -288,28 +488,57 @@ export function ScoutsView({
     return (
       <div className="grid gap-4">
         <BackBar label="Scouts" onBack={onBack} />
-        <ScoutPane key={focus.id} scout={focus} actions={actions} />
+        <ScoutPane key={focus.id} scout={focus} extras={extras} actions={actions} />
       </div>
     );
   }
-  const sorted = [...scouts].sort((a, b) => urgency(a) - urgency(b) || a.title.localeCompare(b.title));
-  const firing = scouts.filter((s) => s.alerts.firing > 0).length;
-  const running = scouts.filter((s) => s.status === "running").length;
+  const needsYou = overview?.needsYou ?? [];
+  const pulses = new Map((overview?.pulses ?? []).map((p) => [p.scoutId, p]));
+  const titles = new Map(scouts.map((s) => [scoutSource(s.name), s.title]));
+  const sorted = [...scouts].sort((a, b) => urgency(a, decisionsOf(a, needsYou)) - urgency(b, decisionsOf(b, needsYou)) || a.title.localeCompare(b.title));
+  const sentence = statusSentence(scouts, needsYou);
+  const withBefore = [...pulses.values()].some((p) => p.history.some((d) => d.state === "before"));
   return (
     <>
       <PageHeader title="Scouts">
-        {firing > 0 && <span className="text-destructive">{firing} alerting</span>}
-        {running > 0 && <span>{running} running</span>}
         <Button size="sm" variant="outline" onClick={onCreate}>
           <Plus />
           New scout
         </Button>
       </PageHeader>
-      <ol aria-label="Scouts" className="grid divide-y rounded-2xl border">
-        {sorted.map((s) => (
-          <ScoutRow key={s.id} scout={s} onSelect={onSelect} />
-        ))}
-      </ol>
+      <div className="grid gap-10 pb-16">
+        <p className="-mt-1 flex items-center gap-2 border-b pb-3">
+          <span className={`size-2 rounded-full ${DOT_TONE[sentence.tone]}`} aria-hidden />
+          <span className="text-sm">{sentence.text}</span>
+        </p>
+        {needsYou.length > 0 && (
+          <section aria-labelledby="needs-you" className="grid">
+            <h2 id="needs-you" className="flex items-baseline gap-2 border-b pb-2 font-heading text-base font-semibold">
+              Needs you <span className="font-normal text-muted-foreground tabular-nums">{needsYou.length}</span>
+            </h2>
+            <ul className="grid divide-y">
+              {needsYou.map((item) => (
+                <NeedsYouRow key={item.id} item={item} scoutTitle={titles.get(item.source ?? "") ?? null} />
+              ))}
+            </ul>
+          </section>
+        )}
+        <section aria-labelledby="all-scouts" className="grid">
+          <h2 id="all-scouts" className="flex items-baseline gap-2 border-b pb-2 font-heading text-base font-semibold">
+            Scouts <span className="font-normal text-muted-foreground tabular-nums">{scouts.length}</span>
+          </h2>
+          <ol aria-label="Scouts" className="grid divide-y">
+            {sorted.map((s) => (
+              <ScoutRow key={s.id} scout={s} pulse={pulses.get(s.id)} needs={decisionsOf(s, needsYou)} onSelect={onSelect} />
+            ))}
+          </ol>
+          {overview && (
+            <div className="border-t pt-3">
+              <HistoryLegend withBefore={withBefore} />
+            </div>
+          )}
+        </section>
+      </div>
     </>
   );
 }

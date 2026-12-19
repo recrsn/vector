@@ -54,6 +54,8 @@ export const ScoutSignalInputSchema = z.object({
   name: z.string().trim().min(1).max(240).describe("What to watch, such as Checkout 5xx rate."),
   how: z.string().max(8000).optional().describe("The recipe: the MCP tool and arguments, command, query or URL that reads it."),
   expect: z.string().max(2000).optional().describe("The healthy result, such as below 0.5% over 15 minutes."),
+  unit: z.string().trim().max(16).nullable().optional().describe("The unit of the signal's number, such as %, ms or req/s. Null clears it."),
+  limit: z.number().finite().nullable().optional().describe("The number that must not be crossed, in the unit, such as 0.5. Charts draw it. Null clears it."),
 });
 export type ScoutSignalInput = z.infer<typeof ScoutSignalInputSchema>;
 
@@ -81,6 +83,7 @@ export const ScoutCheckInputSchema = z.object({
   signalId: z.string().min(1),
   status: ScoutCheckStatusSchema,
   value: z.string().max(2000).optional().describe("The reading, such as 0.21%."),
+  number: z.number().finite().optional().describe("The reading as one number in the signal's unit, such as 0.21. Charts use it."),
   note: z.string().max(4000).optional(),
 });
 export type ScoutCheckInput = z.infer<typeof ScoutCheckInputSchema>;
@@ -113,6 +116,8 @@ export interface ScoutObservation {
   at: string;
   status: ScoutCheckStatus;
   value: string | null;
+  /** The reading as a number in the signal's unit, when it is one. */
+  num: number | null;
   note: string | null;
   runId: string | null;
 }
@@ -126,6 +131,10 @@ export interface ScoutSignal {
   name: string;
   how: string;
   expect: string;
+  /** The unit of the signal's number, such as %. */
+  unit: string | null;
+  /** The number that must not be crossed, in that unit. */
+  limit: number | null;
   status: ScoutSignalStatus;
   lastValue: string | null;
   lastNote: string | null;

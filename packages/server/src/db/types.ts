@@ -217,6 +217,8 @@ export interface ScoutSignalsTable {
   name: string;
   how: string;
   expect: string;
+  unit: string | null;
+  limit_value: number | null;
   status: string;
   last_value: string | null;
   last_note: string | null;
@@ -234,6 +236,7 @@ export interface ScoutObservationsTable {
   at: string;
   status: string;
   value: string | null;
+  num: number | null;
   note: string | null;
 }
 
