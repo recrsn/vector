@@ -88,6 +88,42 @@ export const ScoutCheckInputSchema = z.object({
 });
 export type ScoutCheckInput = z.infer<typeof ScoutCheckInputSchema>;
 
+/**
+ * What a scout logs for its history, so the notebook keeps only the current
+ * status: a finding (note), a repair to its own recipes or scripts (fix), or a
+ * change to its own instructions (change).
+ */
+export const SCOUT_EVENT_KINDS = ["note", "fix", "change"] as const;
+export type ScoutEventKind = (typeof SCOUT_EVENT_KINDS)[number];
+
+export const ScoutEventInputSchema = z.object({
+  kind: z.enum(SCOUT_EVENT_KINDS).default("note"),
+  title: z.string().trim().min(1).max(240),
+  bodyMd: z.string().max(8000).optional(),
+});
+export type ScoutEventInput = z.input<typeof ScoutEventInputSchema>;
+
+export interface ScoutEvent {
+  id: string;
+  scoutId: string;
+  runId: string | null;
+  kind: ScoutEventKind;
+  title: string;
+  bodyMd: string;
+  createdAt: string;
+}
+
+/** An alert the scout raised that is still open, for its next run. */
+export interface ScoutOpenAlert {
+  itemId: string;
+  dedupeKey: string | null;
+  title: string;
+  summary: string;
+  severity: string;
+  status: string;
+  updatedAt: string;
+}
+
 export const ScoutCloseWatchInputSchema = z.object({
   watch: z.string().min(1).describe("Watch id or key."),
   verdict: ScoutWatchVerdictSchema,
@@ -137,6 +173,8 @@ export interface ScoutSignal {
   limit: number | null;
   status: ScoutSignalStatus;
   lastValue: string | null;
+  /** The number of the latest check that sent one. */
+  lastNum: number | null;
   lastNote: string | null;
   lastCheckedAt: string | null;
   requestedBy: ScoutRequester;
@@ -186,6 +224,10 @@ export interface ScoutRunMemory {
   /** Standing signals, checked on every run. */
   standing: ScoutSignal[];
   memories: ScoutMemory[];
+  /** The scout's firing and acknowledged alerts. */
+  alerts: ScoutOpenAlert[];
+  /** The scout's latest events, newest first. */
+  events: ScoutEvent[];
 }
 
 export interface ScoutWake {

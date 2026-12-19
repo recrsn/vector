@@ -221,6 +221,7 @@ export interface ScoutSignalsTable {
   limit_value: number | null;
   status: string;
   last_value: string | null;
+  last_num: number | null;
   last_note: string | null;
   last_checked_at: string | null;
   requested_by_json: string;
@@ -240,6 +241,16 @@ export interface ScoutObservationsTable {
   note: string | null;
 }
 
+export interface ScoutEventsTable {
+  id: string;
+  scout_id: string;
+  run_id: string | null;
+  kind: string;
+  title: string;
+  body_md: string;
+  created_at: string;
+}
+
 export interface ScoutMemoriesTable {
   scout_id: string;
   key: string;
@@ -255,6 +266,7 @@ export interface Database {
   scout_signals: ScoutSignalsTable;
   scout_observations: ScoutObservationsTable;
   scout_memories: ScoutMemoriesTable;
+  scout_events: ScoutEventsTable;
   scout_threads: ScoutThreadsTable;
   scout_thread_messages: ScoutThreadMessagesTable;
   scouts: ScoutsTable;

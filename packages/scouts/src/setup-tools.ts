@@ -148,7 +148,7 @@ Fields:
       ),
       tool(
         "get_timeline",
-        "What happened to the scout, newest first: each run (trigger, status, summary, error, cost, items it raised), each notebook revision, and each alert, decision and update it raised with its status and alert timeline. Use it to answer what the scout saw, did or reported.",
+        "What happened to the scout, newest first: each run (trigger, status, summary, error, cost, items it raised), each notebook revision, each event it logged (finding, fix or change to its instructions), and each alert, decision and update it raised with its status and alert timeline. Use it to answer what the scout saw, did or reported.",
         { limit: z.number().int().min(1).max(200).default(40) },
         guard(async ({ limit }) => {
           await needScout();

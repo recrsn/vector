@@ -4,7 +4,7 @@ import { Markdown } from "@vector/ui/components/Markdown.tsx";
 import { Priority } from "@vector/ui/components/Priority.tsx";
 import { clockTime, dayLabel } from "@vector/ui/lib/format.ts";
 import { cn } from "cn";
-import { BookOpen, ChevronRight, CircleAlert, CircleCheck, Megaphone, Play, Siren, Vote } from "lucide-react";
+import { BookOpen, ChevronRight, CircleAlert, CircleCheck, FilePen, Megaphone, NotebookPen, Play, Siren, Vote, Wrench } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { Link } from "react-router";
 
@@ -114,6 +114,29 @@ function headline(e: ScoutTimelineEvent, scoutName: string): { icon: ReactNode; 
           </div>
         ),
       };
+    case "event": {
+      const { event } = e;
+      const label = event.kind === "fix" ? "Fixed:" : event.kind === "change" ? "Changed:" : "Noted:";
+      return {
+        icon: event.kind === "fix" ? <Wrench /> : event.kind === "change" ? <FilePen /> : <NotebookPen />,
+        title: (
+          <>
+            <span>{label}</span>
+            <span className="truncate">{event.title}</span>
+          </>
+        ),
+        body: (
+          <div className="grid gap-2">
+            {event.bodyMd ? <Markdown source={event.bodyMd} className="text-sm" /> : <p className="text-sm text-muted-foreground">No details.</p>}
+            {event.runId && (
+              <Link to={`/scouts/${scoutName}/runs/${event.runId}`} className="w-fit text-sm text-primary underline-offset-2 hover:underline">
+                Open the run trace
+              </Link>
+            )}
+          </div>
+        ),
+      };
+    }
     case "notebook":
       return {
         icon: <BookOpen />,
@@ -159,7 +182,7 @@ function Entry({ event, scoutName }: { event: ScoutTimelineEvent; scoutName: str
 /** What the scout did and raised, newest first. Each entry opens to its details. */
 export function ScoutTimeline({ events, scoutName, limit }: { events: ScoutTimelineEvent[]; scoutName: string; limit?: number }) {
   const [all, setAll] = useState(false);
-  if (!events.length) return <p className="text-sm text-muted-foreground">Nothing yet. Runs, alerts and updates show here.</p>;
+  if (!events.length) return <p className="text-sm text-muted-foreground">Nothing yet. Runs, alerts, updates and events show here.</p>;
   const shown = limit && !all ? events.slice(0, limit) : events;
   return (
     <div className="grid gap-2">

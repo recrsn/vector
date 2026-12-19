@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import type { Scout, ScoutLogEntry, ScoutRun } from "@vector/shared";
+import type { Scout, ScoutLogEntry, ScoutRun, ScoutRunMemory, ScoutSignal } from "@vector/shared";
 import type { QueryFn, ScoutHost } from "./host.ts";
-import { scoutRunPrompt } from "./prompt.ts";
+import { checkerRunPrompt, scoutRunPrompt, scoutSystemPrompt } from "./prompt.ts";
 import { runScout } from "./runner.ts";
 import { editOnce, mergeState } from "./tools.ts";
 
@@ -63,6 +63,8 @@ function fakeHost(log: Omit<ScoutLogEntry, "at">[]): ScoutHost {
   return {
     readNotebook: nope,
     escalate: nope,
+    logEvent: nope,
+    reviseInstructions: nope,
     writeNotebook: nope,
     getState: nope,
     setState: nope,
@@ -125,7 +127,7 @@ describe("runScout", () => {
       run,
       previousRun: null,
       tier: "analyst",
-      memory: { watches: [], standing: [], memories: [] },
+      memory: { watches: [], standing: [], memories: [], alerts: [], events: [] },
       host: fakeHost(log),
       query,
       claudePath: "/bin/claude",
@@ -155,7 +157,7 @@ describe("runScout", () => {
       run,
       previousRun: null,
       tier: "analyst",
-      memory: { watches: [], standing: [], memories: [] },
+      memory: { watches: [], standing: [], memories: [], alerts: [], events: [] },
       host: fakeHost([]),
       query: fakeQuery(
         [{ type: "result", subtype: "error_max_turns", is_error: true, num_turns: 10, total_cost_usd: 1, errors: [] }],
@@ -178,7 +180,7 @@ describe("runScout", () => {
       run,
       previousRun: null,
       tier: "analyst",
-      memory: { watches: [], standing: [], memories: [] },
+      memory: { watches: [], standing: [], memories: [], alerts: [], events: [] },
       host: fakeHost([]),
       query,
       claudePath: "/bin/claude",
@@ -195,7 +197,7 @@ describe("runScout", () => {
       run: { ...run, trigger: { kind: "interval", detail: {} } },
       previousRun: null,
       tier: "checker",
-      memory: { watches: [], standing: [], memories: [] },
+      memory: { watches: [], standing: [], memories: [], alerts: [], events: [] },
       host: fakeHost([]),
       query: fakeQuery([{ type: "result", subtype: "success", is_error: false, num_turns: 2, total_cost_usd: 0.01, result: "ok" }], seen),
       claudePath: "/bin/claude",
@@ -216,7 +218,7 @@ describe("runScout", () => {
       run,
       previousRun: null,
       tier: "checker",
-      memory: { watches: [], standing: [], memories: [] },
+      memory: { watches: [], standing: [], memories: [], alerts: [], events: [] },
       host: fakeHost([]),
       query: fakeQuery([], {}),
       claudePath: "/bin/claude",
@@ -228,13 +230,56 @@ describe("runScout", () => {
 });
 
 describe("scoutRunPrompt", () => {
+  const signal: ScoutSignal = {
+    id: "sig_1",
+    scoutId: "s",
+    watchId: null,
+    key: "eu-p95",
+    name: "EU p95",
+    how: "eu-red.sh p95",
+    expect: "below 130 ms",
+    unit: null,
+    limit: null,
+    status: "breach",
+    lastValue: "313 ms",
+    lastNum: 313,
+    lastNote: null,
+    lastCheckedAt: "2026-12-19T15:00:00.000Z",
+    requestedBy: { kind: "run" },
+    createdAt: "2026-12-19T07:00:00.000Z",
+    updatedAt: "2026-12-19T15:00:00.000Z",
+  };
+  const memory: ScoutRunMemory = {
+    watches: [],
+    standing: [signal],
+    memories: [],
+    alerts: [
+      { itemId: "alr_1", dedupeKey: "red-eu", title: "EU p95 high", summary: "", severity: "P2", status: "firing", updatedAt: "2026-12-19T15:00:00.000Z" },
+    ],
+    events: [
+      { id: "evt_1", scoutId: "s", runId: "run_0", kind: "fix", title: "Fixed eu-red.sh window", bodyMd: "", createdAt: "2026-12-19T14:00:00.000Z" },
+    ],
+  };
+  const now = new Date("2026-12-19T15:10:00.000Z");
+
+  test("hands over the last analyst run, open alerts, events, and asks for a missing unit or limit", () => {
+    const text = scoutRunPrompt(scout, run, { ...run, status: "succeeded", resultText: "Analyst one." }, memory, now);
+    expect(text).toContain("## Your last analyst run");
+    expect(text).toContain("Analyst one.");
+    expect(text).toContain("- **P2 firing** `red-eu`: EU p95 high. Updated 10 min ago.");
+    expect(text).toContain("- 70 min ago (fix): Fixed eu-red.sh window");
+    expect(text).toContain("    - Number: last 313, no unit or limit");
+    expect(checkerRunPrompt(run, memory, now)).toContain("## Your open alerts\n- **P2 firing** `red-eu`");
+    expect(scoutSystemPrompt(scout)).toContain("## Correcting yourself");
+  });
+
   test("puts the requests on the trigger first, and keeps the rest of the job", () => {
     const asked = { ...run, trigger: { kind: "manual" as const, detail: { reason: "re-check pr:o/r#812 now", alsoAsked: ["is EU done?"] } } };
-    const text = scoutRunPrompt(scout, asked, null, { watches: [], standing: [], memories: [] });
+    const text = scoutRunPrompt(scout, asked, null, { watches: [], standing: [], memories: [], alerts: [], events: [] });
     expect(text).toContain("Someone asked for this run");
     expect(text).toContain("- re-check pr:o/r#812 now\n- is EU done?");
     expect(text).toContain("including due wakes");
-    expect(scoutRunPrompt(scout, run, null, { watches: [], standing: [], memories: [] })).not.toContain("Someone asked");
+    expect(scoutRunPrompt(scout, run, null, { watches: [], standing: [], memories: [], alerts: [], events: [] })).not.toContain("Someone asked");
   });
 });
 

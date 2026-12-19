@@ -23,6 +23,10 @@ export type ScoutHost = {
   recordChecks(input: Record<string, unknown>): Promise<unknown>;
   /** Ask Vector for an analyst run after this one. Only checker runs escalate. */
   escalate(reasons: string[]): Promise<unknown>;
+  /** Log a finding, repair or change in the scout's history. */
+  logEvent(input: Record<string, unknown>): Promise<unknown>;
+  /** Replace one passage of the scout's own instructions, and log the change. Only analyst runs revise. */
+  reviseInstructions(input: { oldText: string; newText: string; reason: string }): Promise<unknown>;
   log(entry: Omit<ScoutLogEntry, "at">): void;
 } & WatchHost;
 

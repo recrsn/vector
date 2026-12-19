@@ -3,6 +3,10 @@ import {
   SCOUT_WATCH_OPEN,
   type ScoutCheckInput,
   type ScoutCloseWatchInput,
+  type ScoutEvent,
+  type ScoutEventInput,
+  ScoutEventInputSchema,
+  type ScoutEventKind,
   type ScoutMemory,
   type ScoutMemoryInput,
   type ScoutObservation,
@@ -39,6 +43,20 @@ function parse<T>(raw: string, fallback: T): T {
 }
 
 const OPEN = [...SCOUT_WATCH_OPEN] as string[];
+/** How many recent events a run starts with. */
+const RUN_EVENTS = 12;
+
+function mapEvent(row: { id: string; scout_id: string; run_id: string | null; kind: string; title: string; body_md: string; created_at: string }): ScoutEvent {
+  return {
+    id: row.id,
+    scoutId: row.scout_id,
+    runId: row.run_id,
+    kind: row.kind as ScoutEventKind,
+    title: row.title,
+    bodyMd: row.body_md,
+    createdAt: row.created_at,
+  };
+}
 
 function mapSignal(row: ScoutSignalRow): ScoutSignal {
   return {
@@ -53,6 +71,7 @@ function mapSignal(row: ScoutSignalRow): ScoutSignal {
     limit: row.limit_value,
     status: row.status as ScoutSignalStatus,
     lastValue: row.last_value,
+    lastNum: row.last_num,
     lastNote: row.last_note,
     lastCheckedAt: row.last_checked_at,
     requestedBy: parse(row.requested_by_json, { kind: "run" }),
@@ -316,6 +335,7 @@ export class WatchStore {
           limit_value: input.limit ?? null,
           status: "new",
           last_value: null,
+          last_num: null,
           last_note: null,
           last_checked_at: null,
           requested_by_json: JSON.stringify(by),
@@ -409,6 +429,7 @@ export class WatchStore {
           .set({
             status: check.status,
             last_value: check.value ?? null,
+            ...(check.number !== undefined ? { last_num: check.number } : {}),
             last_note: check.note ?? null,
             last_checked_at: at,
             updated_at: at,
@@ -592,13 +613,43 @@ export class WatchStore {
     return (await q.orderBy("updated_at", "desc").execute()).map(mapMemory);
   }
 
-  /** What a run starts with. */
-  async runMemory(scoutId: string): Promise<ScoutRunMemory> {
-    const [watches, standing, memories] = await Promise.all([
+  /** Log an event in the scout's history. */
+  async logEvent(scoutId: string, runId: string | null, input: ScoutEventInput): Promise<ScoutEvent> {
+    const parsed = ScoutEventInputSchema.parse(input);
+    const row = {
+      id: makeId("evt"),
+      scout_id: scoutId,
+      run_id: runId,
+      kind: parsed.kind,
+      title: parsed.title,
+      body_md: parsed.bodyMd ?? "",
+      created_at: nowIso(),
+    };
+    await this.db.insertInto("scout_events").values(row).execute();
+    return mapEvent(row);
+  }
+
+  /** The scout's events, newest first. */
+  async listEvents(scoutId: string, limit = 50): Promise<ScoutEvent[]> {
+    const rows = await this.db
+      .selectFrom("scout_events")
+      .selectAll()
+      .where("scout_id", "=", scoutId)
+      .orderBy("created_at", "desc")
+      .orderBy(sql`rowid`, "desc")
+      .limit(limit)
+      .execute();
+    return rows.map(mapEvent);
+  }
+
+  /** What a run starts with, except its open alerts, which live in the item store. */
+  async runMemory(scoutId: string): Promise<Omit<ScoutRunMemory, "alerts">> {
+    const [watches, standing, memories, events] = await Promise.all([
       this.listWatches(scoutId, { open: true }),
       this.standingSignals(scoutId),
       this.listMemories(scoutId),
+      this.listEvents(scoutId, RUN_EVENTS),
     ]);
-    return { watches, standing, memories };
+    return { watches, standing, memories, events };
   }
 }

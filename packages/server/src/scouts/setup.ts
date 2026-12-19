@@ -293,6 +293,8 @@ export class SetupManager {
                 status: e.entry.status,
                 repeats: e.entry.repeats,
               };
+            case "event":
+              return { at: e.at, type: "event", kind: e.event.kind, title: e.event.title, bodyMd: e.event.bodyMd, runId: e.event.runId };
             default:
               return { at: e.at, type: e.type, itemId: e.item.id, title: e.item.title, summary: e.item.summary, status: e.item.status };
           }

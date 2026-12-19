@@ -170,8 +170,14 @@ const BREACHING = { breach: 0, unknown: 1, ok: 2, new: 3, retired: 4 } as Record
  * Up to `max` signals worth a chart: ones with numbers in the last day,
  * breaching first, then the most recently checked.
  */
-export async function scoutCharts(db: Kysely<Database>, scoutId: string, signals: ScoutSignal[], watchKeys: Map<string, string>, now = Date.now(), max = 2): Promise<ScoutChart[]> {
-  const since = new Date(now - DAY_MS).toISOString();
+export async function scoutCharts(
+  db: Kysely<Database>,
+  scoutId: string,
+  signals: ScoutSignal[],
+  watchKeys: Map<string, string>,
+  opts: { now?: number; max?: number; only?: string[]; exclude?: string[] } = {},
+): Promise<ScoutChart[]> {
+  const since = new Date((opts.now ?? Date.now()) - DAY_MS).toISOString();
   const rows = await db
     .selectFrom("scout_observations")
     .select(["signal_id", "at", "num", "status"])
@@ -186,9 +192,20 @@ export async function scoutCharts(db: Kysely<Database>, scoutId: string, signals
     list.push({ at: r.at, num: r.num!, status: r.status });
     points.set(r.signal_id, list);
   }
+  const chart = (signal: ScoutSignal): ScoutChart => ({
+    signal,
+    watchKey: signal.watchId ? (watchKeys.get(signal.watchId) ?? null) : null,
+    points: points.get(signal.id) ?? [],
+  });
+  // Named signals keep their order and show even without points.
+  if (opts.only) {
+    const byId = new Map(signals.map((s) => [s.id, s]));
+    return opts.only.flatMap((id) => (byId.has(id) ? [chart(byId.get(id)!)] : []));
+  }
+  const exclude = new Set(opts.exclude ?? []);
   return signals
-    .filter((s) => s.status !== "retired" && (points.get(s.id)?.length ?? 0) >= 2)
+    .filter((s) => s.status !== "retired" && !exclude.has(s.id) && (points.get(s.id)?.length ?? 0) >= 2)
     .sort((a, b) => (BREACHING[a.status] ?? 9) - (BREACHING[b.status] ?? 9) || (b.lastCheckedAt ?? "").localeCompare(a.lastCheckedAt ?? ""))
-    .slice(0, max)
-    .map((signal) => ({ signal, watchKey: signal.watchId ? (watchKeys.get(signal.watchId) ?? null) : null, points: points.get(signal.id)! }));
+    .slice(0, opts.max ?? 2)
+    .map(chart);
 }

@@ -12,15 +12,18 @@ import {
   type ScoutWatch,
 } from "@vector/shared";
 
+/** The part of a run's memory that tiers look at. */
+type WatchMemory = Pick<ScoutRunMemory, "watches" | "standing">;
+
 /** The signals a run checks: those on watches in their window, and standing ones. */
-export function liveSignals(memory: ScoutRunMemory): ScoutSignal[] {
+export function liveSignals(memory: WatchMemory): ScoutSignal[] {
   return [...memory.watches.filter((w) => w.status === "watching").flatMap((w) => w.signals), ...memory.standing].filter(
     (s) => s.status !== "retired",
   );
 }
 
 /** Open watches whose wake has come: a checkAt or the end of a window that no analyst run has seen. */
-export function dueWatches(memory: ScoutRunMemory, now = new Date()): { watch: ScoutWatch; wake: ScoutWake }[] {
+export function dueWatches(memory: WatchMemory, now = new Date()): { watch: ScoutWatch; wake: ScoutWake }[] {
   return memory.watches.flatMap((watch) => {
     const wake = nextWake(watch, now);
     return wake?.due ? [{ watch, wake }] : [];
@@ -47,7 +50,7 @@ export function chooseTier(
   scout: Scout,
   trigger: ScoutRunTrigger,
   previousRun: ScoutRun | null,
-  memory: ScoutRunMemory,
+  memory: WatchMemory,
   now = new Date(),
 ): { tier: ScoutRunTier; reason: string } {
   const analyst = (reason: string) => ({ tier: "analyst" as const, reason });
@@ -66,8 +69,8 @@ export function chooseTier(
 const ALARM = new Set(["breach", "unknown"]);
 
 /** Signals whose status moved to or from breach or unknown between two snapshots. */
-export function statusChanges(before: ScoutRunMemory, after: ScoutRunMemory): string[] {
-  const all = (m: ScoutRunMemory) => [
+export function statusChanges(before: WatchMemory, after: WatchMemory): string[] {
+  const all = (m: WatchMemory) => [
     ...m.watches.flatMap((w) => w.signals.map((s) => ({ s, where: `${w.key} ` }))),
     ...m.standing.map((s) => ({ s, where: "" })),
   ];

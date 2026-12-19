@@ -9,6 +9,7 @@ import {
   type ScoutTrackSignalInput,
   type ScoutsOverview,
   type VectorItem,
+  notebookSignalIds,
 } from "@vector/shared";
 import { z } from "zod";
 import { VectorError, type VectorStore } from "../store.ts";
@@ -197,10 +198,16 @@ export async function handleScoutApi(
   if (rest === "charts" && req.method === "GET") {
     const scout = await store.getScout(id);
     const watches = await store.watches.listWatches(scout.id);
+    const standing = await store.watches.standingSignals(scout.id);
     const open = watches.filter((w) => w.status === "pending" || w.status === "watching");
-    const signals = [...(await store.watches.standingSignals(scout.id)), ...open.flatMap((w) => w.signals)];
-    const charts = await scoutCharts(store.database, scout.id, signals, new Map(open.map((w) => [w.id, w.key])));
-    return Response.json({ charts });
+    const keys = new Map(watches.map((w) => [w.id, w.key]));
+    // The notebook draws the signals it names; the Signals section shows two others.
+    const named = notebookSignalIds(scout.notebookMd);
+    const [charts, notebook] = await Promise.all([
+      scoutCharts(store.database, scout.id, [...standing, ...open.flatMap((w) => w.signals)], keys, { exclude: named }),
+      scoutCharts(store.database, scout.id, [...standing, ...watches.flatMap((w) => w.signals)], keys, { only: named }),
+    ]);
+    return Response.json({ charts, notebook });
   }
 
   if (rest === "watches" && req.method === "GET") {

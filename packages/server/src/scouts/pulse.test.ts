@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { RecordAlertInputSchema, RecordDecisionInputSchema, ScoutInputSchema } from "@vector/shared";
+import { notebookSignalIds, RecordAlertInputSchema, RecordDecisionInputSchema, ScoutInputSchema } from "@vector/shared";
 import { createDatabase, type DbContext } from "../db/client.ts";
 import { VectorStore } from "../store.ts";
 import { dayRange, scoutCharts, scoutPulses } from "./pulse.ts";
@@ -95,5 +95,18 @@ describe("scout pulses", () => {
     expect(charts.map((c) => c.signal.name)).toEqual(["Errors", "p95"]);
     expect(charts[0]!.signal).toMatchObject({ unit: "%", limit: 1 });
     expect(charts[0]!.points.map((p) => p.num)).toEqual([0.2, 2.4]);
+    expect(charts[0]!.signal.lastNum).toBe(2.4);
+
+    // The notebook names signals: they keep its order, show without points, and leave the default charts.
+    const standing = await scouts.watches.standingSignals(scout.id);
+    const keys = new Map([[watch.id, watch.key]]);
+    const named = notebookSignalIds('```stats\n[]\n```\n\n```signals\n["' + flag.id + '","' + errors.id + '"]\n```');
+    const notebook = await scoutCharts(ctx.db, scout.id, standing, keys, { only: named });
+    expect(notebook.map((c) => [c.signal.name, c.points.length])).toEqual([
+      ["Flag", 0],
+      ["Errors", 2],
+    ]);
+    const rest = await scoutCharts(ctx.db, scout.id, standing, keys, { exclude: named });
+    expect(rest.map((c) => c.signal.name)).toEqual(["p95"]);
   });
 });

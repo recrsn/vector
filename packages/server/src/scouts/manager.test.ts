@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { ScoutInputSchema, triggerAsks, type ScoutInput } from "@vector/shared";
+import { NOTEBOOK_MAX_CHARS, ScoutInputSchema, triggerAsks, type ScoutInput } from "@vector/shared";
 import type { RunScoutParams, ScoutRunOutcome } from "@vector/scouts";
 import { createDatabase, type DbContext } from "../db/client.ts";
 import { createVectorApp } from "../http.ts";
@@ -87,6 +87,37 @@ describe("scouts", () => {
     expect(alert?.metadata.scoutRunId).toBe(run!.id);
     const notes = await store.listItems({ category: "notification" });
     expect(notes[0]?.metadata.notify).toBe(true);
+  });
+
+  test("a run revises its own instructions and logs it; a notebook over the limit is refused", async () => {
+    const scout = await scouts.createScout(input({ instructions: "Run `gh run list --workflow old.yaml`." }));
+    const results: unknown[] = [];
+    behavior = async ({ host }) => {
+      results.push(await host.reviseInstructions({ oldText: "old.yaml", newText: "deploy-prod.yaml", reason: "The workflow was renamed." }));
+      await host.reviseInstructions({ oldText: "missing", newText: "x", reason: "r" }).catch((e: Error) => results.push(e.message));
+      await host.writeNotebook("x".repeat(NOTEBOOK_MAX_CHARS + 1)).catch((e: Error) => results.push(e.message));
+      await host.logEvent({ title: "EU deploy recovered", bodyMd: "Run 42 succeeded." });
+      return DONE;
+    };
+    const { run } = await manager.dispatch(scout.id, { kind: "manual", detail: {} });
+    await manager.idle();
+
+    expect((await scouts.getScout(scout.id)).instructions).toBe("Run `gh run list --workflow deploy-prod.yaml`.");
+    expect(results[0]).toMatchObject({ revised: true });
+    expect(results[1]).toContain("does not occur in your instructions");
+    expect(results[2]).toContain(`the limit is ${NOTEBOOK_MAX_CHARS}`);
+    const events = await scouts.watches.listEvents(scout.id);
+    expect(events.map((e) => [e.kind, e.runId])).toEqual([
+      ["note", run!.id],
+      ["change", run!.id],
+    ]);
+    expect(events[1]!.title).toBe("Revised its instructions: The workflow was renamed.");
+    expect(events[1]!.bodyMd).toContain("> old.yaml");
+    expect(events[1]!.bodyMd).toContain("> deploy-prod.yaml");
+
+    const res = await createVectorApp({ store, scouts: services, baseUrl: "http://x" }).fetch(new Request(`http://x/api/scouts/${scout.id}`));
+    const { scout: detail } = (await res.json()) as { scout: { timeline: { type: string }[] } };
+    expect(detail.timeline.filter((e) => e.type === "event")).toHaveLength(2);
   });
 
   test("only manual runs start a scout that is off", async () => {
@@ -303,6 +334,31 @@ describe("scouts", () => {
       await manager.dispatch(scout.id, interval);
       await manager.idle();
       expect(calls).toHaveLength(3);
+    });
+
+    test("an analyst run carries on from the last analyst run, with the scout's open alerts and events", async () => {
+      const { scout } = await tiered();
+      behavior = async ({ host, tier }) => {
+        if (tier === "analyst") {
+          await host.recordAlert({ title: "EU p95 high", summary: "EU p95 is high.", dedupeKey: "red-eu", severity: "P2" });
+          await host.logEvent({ kind: "fix", title: "Fixed eu-red.sh window" });
+          return { ...DONE, resultText: "Analyst one." };
+        }
+        return { ...DONE, resultText: "Checker one." };
+      };
+      await manager.dispatch(scout.id, { kind: "manual", detail: {} });
+      await manager.idle();
+      await manager.dispatch(scout.id, interval);
+      await manager.idle();
+      await manager.dispatch(scout.id, { kind: "manual", detail: {} });
+      await manager.idle();
+      expect(calls.map((c) => c.tier)).toEqual(["analyst", "checker", "analyst"]);
+      const last = calls[2]!;
+      expect(last.previousRun?.resultText).toBe("Analyst one.");
+      expect(last.memory.alerts).toEqual([expect.objectContaining({ dedupeKey: "red-eu", status: "firing", severity: "P2" })]);
+      expect(last.memory.events).toEqual([expect.objectContaining({ kind: "fix", title: "Fixed eu-red.sh window" })]);
+      // The checker sees the open alerts too, so it does not escalate to ask.
+      expect(calls[1]!.memory.alerts).toHaveLength(1);
     });
 
     test("a failed checker escalates", async () => {

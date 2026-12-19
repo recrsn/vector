@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { type AlertTimelineEntry, ItemKindSchema, MetadataSchema, type Severity, SeveritySchema, type VectorItem } from "./schemas.ts";
-import type { ScoutSignal, ScoutWatch } from "./watches.ts";
+import type { ScoutEvent, ScoutSignal, ScoutWatch } from "./watches.ts";
 
 /**
  * Scouts: monitoring agents that run on the Claude Agent SDK. Each scout has
@@ -251,7 +251,9 @@ export type ScoutTimelineEvent =
   | { type: "notebook"; at: string; revision: number; runId: string | null; note: string | null }
   /** One entry of an alert's timeline: it fired, changed, or was resolved or acknowledged. */
   | { type: "alert"; at: string; item: VectorItem; entry: AlertTimelineEntry }
-  | { type: "update" | "decision"; at: string; item: VectorItem };
+  | { type: "update" | "decision"; at: string; item: VectorItem }
+  /** Something the scout logged: a finding, a repair, or a change to its instructions. */
+  | { type: "event"; at: string; event: ScoutEvent };
 
 export interface ScoutDetail extends Scout {
   runs: ScoutRun[];

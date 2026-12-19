@@ -9,7 +9,10 @@ import {
   type ScoutLogEntry,
   ScoutNotifyInputSchema,
   type ScoutRun,
+  type ScoutOpenAlert,
   type ScoutRunMemory,
+  NOTEBOOK_MAX_CHARS,
+  ScoutEventInputSchema,
   type ScoutRunOutputs,
   type ScoutRunTrigger,
   type ScoutTrigger,
@@ -17,7 +20,7 @@ import {
   type VectorItem,
   WaitForDecisionInputSchema,
 } from "@vector/shared";
-import type { RunScoutParams, ScoutHost, ScoutRunOutcome } from "@vector/scouts";
+import { editOnce, type RunScoutParams, type ScoutHost, type ScoutRunOutcome } from "@vector/scouts";
 import { type StoreChangeEvent, VectorError, type VectorStore } from "../store.ts";
 import { signWebhookPayload } from "../webhook.ts";
 import type { ScoutStore } from "./store.ts";
@@ -292,10 +295,12 @@ export class ScoutManager {
       log.push({ at: nowIso(), ...entry });
       flushTimer ??= setTimeout(() => void flush(), LOG_FLUSH_MS);
     });
-    const memory = await this.scouts.watches.runMemory(scoutId);
+    const memory: ScoutRunMemory = { ...(await this.scouts.watches.runMemory(scoutId)), alerts: await this.openAlerts(scout) };
     const previousRun = await this.scouts.previousRun(scoutId, runId);
     const startedAt = nowIso();
     const { tier, reason: why } = chooseTier(scout, run.trigger, previousRun, memory, new Date(startedAt));
+    // An analyst carries on from its own last run; checker runs in between only save checks.
+    const handover = tier === "analyst" ? await this.scouts.previousRun(scoutId, runId, "analyst") : previousRun;
     // An analyst run handles the wakes that are due when it starts.
     const woken = tier === "analyst" ? dueWatches(memory, new Date(startedAt)).map((d) => d.watch.id) : [];
     const model = tier === "checker" && scout.checkerModel ? scout.checkerModel : scout.model;
@@ -328,7 +333,7 @@ export class ScoutManager {
         outcome = await this.runner({
           scout,
           run,
-          previousRun,
+          previousRun: handover,
           tier,
           memory,
           host,
@@ -369,6 +374,23 @@ export class ScoutManager {
       // The run is recorded; a failed escalation must not mark it failed.
       await this.escalate(scoutId, runId, outcome, memory, escalations).catch((err) => console.error(`escalation after ${runId} failed:`, err));
     }
+  }
+
+  /** The scout's firing and acknowledged alerts, with the keys it gave them. */
+  private async openAlerts(scout: Scout): Promise<ScoutOpenAlert[]> {
+    const source = scoutSource(scout.name);
+    const lists = await Promise.all(
+      (["firing", "acknowledged"] as const).map((status) => this.store.listItems({ kind: "alert", status, source, limit: 50 })),
+    );
+    return lists.flat().map((item) => ({
+      itemId: item.id,
+      dedupeKey: item.dedupeKey?.startsWith(`${source}:`) ? item.dedupeKey.slice(source.length + 1) : item.dedupeKey,
+      title: item.title,
+      summary: item.summary,
+      severity: item.severity,
+      status: item.status,
+      updatedAt: item.updatedAt,
+    }));
   }
 
   /**
@@ -427,7 +449,31 @@ export class ScoutManager {
         const current = await scouts.getScout(scout.id);
         return { bodyMd: current.notebookMd, revision: current.notebookRevision };
       },
+      async logEvent(input) {
+        // A run logs findings and fixes; changes to its instructions are logged by revise_instructions.
+        const event = await scouts.watches.logEvent(scout.id, runId, ScoutEventInputSchema.parse({ ...input, kind: input.kind === "fix" ? "fix" : "note" }));
+        changed(scout.id);
+        return { eventId: event.id };
+      },
+      async reviseInstructions({ oldText, newText, reason }) {
+        const current = await scouts.getScout(scout.id);
+        const instructions = editOnce(current.instructions, oldText, newText, "your instructions");
+        await scouts.updateScout(scout.id, { instructions });
+        const quote = (text: string) => (text ? text.replace(/^/gm, "> ") : "> (nothing)");
+        const event = await scouts.watches.logEvent(scout.id, runId, {
+          kind: "change",
+          title: `Revised its instructions: ${reason.split("\n")[0]!.slice(0, 200)}`,
+          bodyMd: `${reason}\n\n**Before**\n\n${quote(oldText)}\n\n**After**\n\n${quote(newText)}`.slice(0, 8000),
+        });
+        changed(scout.id);
+        return { revised: true, eventId: event.id, note: "Later runs use the new instructions." };
+      },
       async writeNotebook(bodyMd, note) {
+        if (bodyMd.length > NOTEBOOK_MAX_CHARS) {
+          throw new Error(
+            `The notebook is ${bodyMd.length} characters; the limit is ${NOTEBOOK_MAX_CHARS}. It holds only the current status. Move history to log_event, recipes and lessons to remember, then write the whole notebook again with write_notebook.`,
+          );
+        }
         const revision = await scouts.writeNotebook(scout.id, bodyMd, { runId, note: note ?? null });
         if (!outputs.notebookRevisions.includes(revision)) outputs.notebookRevisions.push(revision);
         return { revision };

@@ -137,8 +137,9 @@ export async function fetchScoutPulse(id: string): Promise<{ pulse: ScoutPulse; 
   return send("GET", `${scoutPath(id)}/pulse?tz=${tz()}`, undefined, "Could not load the scout's history.");
 }
 
-export async function fetchScoutCharts(id: string): Promise<ScoutChart[]> {
-  return (await send<{ charts: ScoutChart[] }>("GET", `${scoutPath(id)}/charts`, undefined, "Could not load the charts.")).charts;
+/** Charts for the Signals section, and for the signals the notebook names. */
+export async function fetchScoutCharts(id: string): Promise<{ charts: ScoutChart[]; notebook: ScoutChart[] }> {
+  return send<{ charts: ScoutChart[]; notebook: ScoutChart[] }>("GET", `${scoutPath(id)}/charts`, undefined, "Could not load the charts.");
 }
 
 export async function fetchScout(id: string): Promise<ScoutDetail> {

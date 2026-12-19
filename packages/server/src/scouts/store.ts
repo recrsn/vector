@@ -411,14 +411,17 @@ export class ScoutStore {
     return rows.map(mapRun);
   }
 
-  /** The last finished run before this one, for the scout's run context. */
-  async previousRun(scoutId: string, beforeRunId: string): Promise<ScoutRun | null> {
-    const row = await this.db
+  /** The last finished run before this one, of one tier when given, for the scout's run context. */
+  async previousRun(scoutId: string, beforeRunId: string, tier?: ScoutRunTier): Promise<ScoutRun | null> {
+    let q = this.db
       .selectFrom("scout_runs")
       .selectAll()
       .where("scout_id", "=", scoutId)
       .where("id", "!=", beforeRunId)
-      .where("status", "not in", ACTIVE_RUN_STATUSES)
+      .where("status", "not in", ACTIVE_RUN_STATUSES);
+    // Runs from before tiers have none; they ran on the main model, as analysts do.
+    if (tier) q = q.where((eb) => (tier === "analyst" ? eb.or([eb("tier", "=", tier), eb("tier", "is", null)]) : eb("tier", "=", tier)));
+    const row = await q
       .orderBy("finished_at", "desc")
       // Runs can finish in the same millisecond; the later one was created later.
       .orderBy(sql`rowid`, "desc")

@@ -75,8 +75,8 @@ export function ScoutsRoute() {
     }
     let cancelled = false;
     Promise.all([fetchScoutPulse(name), fetchScoutCharts(name), fetchScoutWatches(name)])
-      .then(([{ pulse, needsYou }, charts, view]) => {
-        if (!cancelled) setExtras({ name, extras: { pulse, needsYou, charts, view } });
+      .then(([{ pulse, needsYou }, { charts, notebook }, view]) => {
+        if (!cancelled) setExtras({ name, extras: { pulse, needsYou, charts, notebookCharts: notebook, view } });
       })
       .catch(() => {});
     return () => {

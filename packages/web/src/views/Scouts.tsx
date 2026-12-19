@@ -17,13 +17,13 @@ import { Button } from "@vector/ui/components/ui/button";
 import { Textarea } from "@vector/ui/components/ui/textarea";
 import { clockTime, timeAgo } from "@vector/ui/lib/format.ts";
 import { ChevronRight, CircleAlert, Pause, Pencil, Play, Plus, Power, Settings2, Trash2 } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 import { PageHeader } from "../components/PageHeader.tsx";
 import { BackBar } from "./Inbox.tsx";
 import { NOTEBOOK_BLOCKS, NOTEBOOK_GROUPS } from "./NotebookViz.tsx";
 import { ScoutChat } from "./ScoutChat.tsx";
-import { CheckBar, HistoryLegend, HistoryStrip, SignalChart, totalChecks, WatchProgress } from "./ScoutPulse.tsx";
+import { CheckBar, HistoryLegend, HistoryStrip, NotebookSignals, SignalChart, totalChecks, WatchProgress } from "./ScoutPulse.tsx";
 import { ScoutTimeline } from "./ScoutTimeline.tsx";
 import { moment, SignalRow } from "./Watches.tsx";
 
@@ -212,8 +212,9 @@ function ScoutRow({ scout, pulse, needs, onSelect }: { scout: Scout; pulse: Scou
   );
 }
 
-function Notebook({ scout, onSave }: { scout: ScoutDetail; onSave: (bodyMd: string) => Promise<void> }) {
+function Notebook({ scout, charts, onSave }: { scout: ScoutDetail; charts: ScoutChart[] | null; onSave: (bodyMd: string) => Promise<void> }) {
   const [editing, setEditing] = useState(false);
+  const blocks = useMemo(() => ({ ...NOTEBOOK_BLOCKS, signals: (text: string) => <NotebookSignals text={text} charts={charts} /> }), [charts]);
   const [text, setText] = useState(scout.notebookMd);
   useEffect(() => {
     if (!editing) setText(scout.notebookMd);
@@ -253,7 +254,7 @@ function Notebook({ scout, onSave }: { scout: ScoutDetail; onSave: (bodyMd: stri
           </div>
         </>
       ) : scout.notebookMd.trim() ? (
-        <Markdown source={scout.notebookMd} blocks={NOTEBOOK_BLOCKS} groups={NOTEBOOK_GROUPS} />
+        <Markdown source={scout.notebookMd} blocks={blocks} groups={NOTEBOOK_GROUPS} />
       ) : null}
     </div>
   );
@@ -271,12 +272,16 @@ export interface ScoutExtras {
   pulse: ScoutPulse;
   needsYou: VectorItem[];
   charts: ScoutChart[];
+  /** Charts of the signals the notebook names, in its order. */
+  notebookCharts: ScoutChart[];
   view: ScoutWatchesView;
 }
 
 const SIGNAL_ORDER = { breach: 0, unknown: 1, new: 2, ok: 3, retired: 4 } as const;
 /** Signals that need no attention fold away past this many. */
 const QUIET_VISIBLE = 3;
+/** Timeline entries shown before "Show all". */
+const TIMELINE_VISIBLE = 5;
 
 /** Up to two charts, then every live signal: trouble first, the healthy ones folded. */
 function Signals({ scout, extras }: { scout: ScoutDetail; extras: ScoutExtras }) {
@@ -419,45 +424,44 @@ function ScoutPane({ scout, extras, actions }: { scout: ScoutDetail; extras: Sco
         </section>
       )}
 
-      <div className={`grid gap-8 ${usesWatches ? "lg:grid-cols-2" : ""}`}>
-        {usesWatches && extras && (
-          <section aria-labelledby="scout-watches" className="grid content-start gap-3">
-            <SectionHeading id="scout-watches" title="Watches" aside={`${extras.pulse.watches.length} open`} />
-            {extras.pulse.watches.length > 0 ? (
-              <ul className="grid divide-y">
-                {extras.pulse.watches.map((w) => (
-                  <li key={w.id} className="grid gap-2 py-3">
-                    <div className="flex items-baseline justify-between gap-3">
-                      <Link to={`/scouts/${scout.name}/watches#watch-${w.id}`} className="min-w-0 truncate text-sm font-medium hover:underline">
-                        {w.title}
-                      </Link>
-                      <span className="shrink-0 text-xs text-muted-foreground">{w.status === "pending" ? "Waiting to ship" : "Watching"}</span>
-                    </div>
-                    <span className="truncate font-mono text-xs text-muted-foreground">{w.key}</span>
-                    <WatchProgress watch={w} />
-                    <CheckBar checks={w.checks} label="Checks" />
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="text-sm text-muted-foreground">
-                No open watches.{" "}
-                <Link to={`/scouts/${scout.name}/watches`} className="text-primary underline-offset-2 hover:underline">
-                  See closed watches
-                </Link>
-              </p>
-            )}
-          </section>
-        )}
-        <section aria-labelledby="scout-timeline" className="grid content-start gap-3">
-          <SectionHeading id="scout-timeline" title="Timeline" />
-          <ScoutTimeline events={scout.timeline} scoutName={scout.name} limit={12} />
+      {usesWatches && extras && (
+        <section aria-labelledby="scout-watches" className="grid content-start gap-3">
+          <SectionHeading id="scout-watches" title="Watches" aside={`${extras.pulse.watches.length} open`} />
+          {extras.pulse.watches.length > 0 ? (
+            <ul className="grid divide-y">
+              {extras.pulse.watches.map((w) => (
+                <li key={w.id} className="grid gap-2 py-3">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <Link to={`/scouts/${scout.name}/watches#watch-${w.id}`} className="min-w-0 truncate text-sm font-medium hover:underline">
+                      {w.title}
+                    </Link>
+                    <span className="shrink-0 text-xs text-muted-foreground">{w.status === "pending" ? "Waiting to ship" : "Watching"}</span>
+                  </div>
+                  <span className="truncate font-mono text-xs text-muted-foreground">{w.key}</span>
+                  <WatchProgress watch={w} />
+                  <CheckBar checks={w.checks} label="Checks" />
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              No open watches.{" "}
+              <Link to={`/scouts/${scout.name}/watches`} className="text-primary underline-offset-2 hover:underline">
+                See closed watches
+              </Link>
+            </p>
+          )}
         </section>
-      </div>
+      )}
 
       <section aria-labelledby="scout-notebook" className="grid gap-3">
         <SectionHeading id="scout-notebook" title="Notebook" />
-        <Notebook scout={scout} onSave={(md) => actions.saveNotebook(scout, md)} />
+        <Notebook scout={scout} charts={extras ? extras.notebookCharts : null} onSave={(md) => actions.saveNotebook(scout, md)} />
+      </section>
+
+      <section aria-labelledby="scout-timeline" className="grid content-start gap-3">
+        <SectionHeading id="scout-timeline" title="Timeline" />
+        <ScoutTimeline events={scout.timeline} scoutName={scout.name} limit={TIMELINE_VISIBLE} />
       </section>
       <ScoutChat key={scout.id} scout={scout} />
     </article>

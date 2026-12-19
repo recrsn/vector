@@ -40,10 +40,10 @@ const READ_ONLY = { readOnlyHint: true, destructiveHint: false, openWorldHint: f
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 
 /** Replace exactly one occurrence of `oldText`. */
-export function editOnce(body: string, oldText: string, newText: string): string {
+export function editOnce(body: string, oldText: string, newText: string, what = "the notebook"): string {
   if (!oldText) throw new Error("oldText is empty.");
   const first = body.indexOf(oldText);
-  if (first === -1) throw new Error("oldText does not occur in the notebook. Read it again.");
+  if (first === -1) throw new Error(`oldText does not occur in ${what}. Read it again.`);
   if (body.indexOf(oldText, first + oldText.length) !== -1) {
     throw new Error("oldText occurs more than once. Include more surrounding text.");
   }
@@ -95,6 +95,28 @@ export function createScoutTools(host: ScoutHost) {
           const { bodyMd } = await host.readNotebook();
           return host.writeNotebook(editOnce(bodyMd, oldText, newText), note);
         }),
+        { annotations: WRITE },
+      ),
+      tool(
+        "log_event",
+        "Log something in your history, which the person reads as a timeline below your notebook: a finding worth keeping (note), a repair to one of your recipes or scripts (fix), or anything that happened that the notebook no longer needs to say. Use it instead of dated sections in the notebook.",
+        {
+          kind: z.enum(["note", "fix"]).optional().describe("note (default) or fix."),
+          title: z.string().max(240).describe("One line, such as Fixed eu-red.sh: its time window ended tomorrow."),
+          bodyMd: z.string().max(8000).optional().describe("Details: evidence, what changed, links."),
+        },
+        guard(async (args) => host.logEvent(args)),
+        { annotations: WRITE },
+      ),
+      tool(
+        "revise_instructions",
+        "Replace one passage of your own instructions, for every later run. Use it when they are wrong or out of date, such as a renamed workflow or a step that no longer works, or to keep a lesson that changes how you work. oldText must occur exactly once. Vector logs the change with your reason. Do not loosen a threshold, drop a check, or widen what you may change: ask the person with record_decision instead.",
+        {
+          oldText: z.string().min(1),
+          newText: z.string(),
+          reason: z.string().min(1).max(1000).describe("Why: the evidence that the old text is wrong."),
+        },
+        guard(async (args) => host.reviseInstructions(args)),
         { annotations: WRITE },
       ),
       tool(
