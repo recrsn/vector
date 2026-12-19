@@ -1,0 +1,58 @@
+import type { Scout, ScoutRunMemory, ScoutRunTier, ScoutRunTrigger, ScoutSignal, ScoutTriggerKind } from "@vector/shared";
+
+/** The signals a run checks: those on watches in their window, and standing ones. */
+export function liveSignals(memory: ScoutRunMemory): ScoutSignal[] {
+  return [...memory.watches.filter((w) => w.status === "watching").flatMap((w) => w.signals), ...memory.standing].filter(
+    (s) => s.status !== "retired",
+  );
+}
+
+/**
+ * Pick the tier for a run. A checker run only re-reads saved recipes, so
+ * anything that needs judgment goes to the analyst: a person or another
+ * agent asked, a window closed, or a signal has no recipe yet.
+ */
+export function chooseTier(
+  scout: Scout,
+  trigger: ScoutRunTrigger,
+  memory: ScoutRunMemory,
+  now = new Date(),
+): { tier: ScoutRunTier; reason: string } {
+  const analyst = (reason: string) => ({ tier: "analyst" as const, reason });
+  if (!scout.checkerModel) return analyst("The scout has no checker model.");
+  if (trigger.kind !== "interval") return analyst(`A ${trigger.kind} wake runs the analyst.`);
+  const closed = memory.watches.find((w) => w.status === "watching" && w.closesAt && Date.parse(w.closesAt) <= now.getTime());
+  if (closed) return analyst(`The window of ${closed.key} closed.`);
+  const signals = liveSignals(memory);
+  if (!signals.length) return analyst("There are no signals to check.");
+  const unready = signals.find((s) => s.status === "new" || !s.how);
+  if (unready) return analyst(`The signal ${unready.name} has no result or recipe yet.`);
+  return { tier: "checker", reason: `${signals.length} signal${signals.length === 1 ? "" : "s"} to check.` };
+}
+
+const ALARM = new Set(["breach", "unknown"]);
+
+/** Signals whose status moved to or from breach or unknown between two snapshots. */
+export function statusChanges(before: ScoutRunMemory, after: ScoutRunMemory): string[] {
+  const all = (m: ScoutRunMemory) => [...m.watches.flatMap((w) => w.signals), ...m.standing];
+  const previous = new Map(all(before).map((s) => [s.id, s.status]));
+  const changes: string[] = [];
+  for (const s of all(after)) {
+    const was = previous.get(s.id);
+    if (!was || was === s.status || s.status === "retired") continue;
+    if (ALARM.has(was) || ALARM.has(s.status)) {
+      changes.push(`${s.name} went from ${was} to ${s.status}${s.lastValue ? ` (${s.lastValue})` : ""}.`);
+    }
+  }
+  return changes;
+}
+
+/**
+ * When a busy scout gets a second trigger, the one that ranks higher waits
+ * for the next run. An escalation must not give way to a routine interval.
+ */
+const TRIGGER_RANK: Record<ScoutTriggerKind, number> = { interval: 0, event: 1, webhook: 1, manual: 1, escalation: 2 };
+
+export function outranks(next: ScoutRunTrigger, held: ScoutRunTrigger | undefined): boolean {
+  return !held || TRIGGER_RANK[next.kind] >= TRIGGER_RANK[held.kind];
+}

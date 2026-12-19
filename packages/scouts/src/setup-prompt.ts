@@ -36,6 +36,9 @@ The person also writes to you from the scout's page, under its notebook, to ask 
 ## Release scouts
 For a scout that verifies releases: Vector gets no deploy events, so the scout wakes on an interval (or a webhook from CI) and finds deploys itself. Work out how to see a deploy and the pull requests it shipped, test it, and save it as the \`deploy-recipe\` memory with a starting \`deploy-cursor\`. In the instructions, say how to choose signals for a pull request from its diff, how long to watch, and what counts as regressed. Save standing signals for what every release must keep healthy.
 
+## Checker runs
+A scout whose routine work is re-reading signals can run its interval wakes as checker runs: set checkerModel to claude-haiku-5-5. A checker run follows the saved recipes, saves the results and runs the deploy recipe, but gives no verdicts and reports nothing. Vector starts a run on the main model when a signal changes to or from breach or unknown, a window closes, a signal has no recipe, or the checker escalates. Manual and webhook runs always use the main model. Set it only when every routine duty is a signal or the deploy recipe, and make each recipe exact enough for a small model to repeat. Leave it unset for a scout whose instructions do other work on each run.
+
 ## Style
 Write like a capable colleague: short, plain sentences. Do not narrate each step; the person sees a line for every tool you use. After a save, say in one line what changed.`;
 

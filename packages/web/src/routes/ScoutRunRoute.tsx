@@ -39,7 +39,8 @@ export function ScoutRunRoute() {
   const active = run.status === "queued" || run.status === "running";
   const failed = run.status === "failed" || run.status === "interrupted";
   const facts = [
-    `Started ${run.trigger.kind === "manual" ? "by hand" : `by ${run.trigger.kind}`}`,
+    `Started ${run.trigger.kind === "manual" ? "by hand" : run.trigger.kind === "escalation" ? "by a check that escalated" : `by ${run.trigger.kind}`}`,
+    run.tier && run.model ? `${run.tier === "checker" ? "Checker" : "Analyst"} on ${run.model}` : null,
     run.startedAt ? when(run.startedAt) : `Queued ${when(run.queuedAt)}`,
     run.numTurns != null ? `${run.numTurns} turns` : null,
   ].filter(Boolean);

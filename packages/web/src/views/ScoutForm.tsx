@@ -30,6 +30,7 @@ interface Draft {
   enabled: boolean;
   description: string;
   model: string;
+  checkerModel: string;
   effort: string;
   maxTurns: string;
   maxBudgetUsd: string;
@@ -59,6 +60,7 @@ function draftFrom(scout: Scout): Draft {
     enabled: scout.enabled,
     description: scout.description,
     model: scout.model,
+    checkerModel: scout.checkerModel ?? "",
     effort: scout.effort ?? "",
     maxTurns: scout.maxTurns != null ? String(scout.maxTurns) : "",
     maxBudgetUsd: scout.maxBudgetUsd != null ? String(scout.maxBudgetUsd) : "",
@@ -100,6 +102,7 @@ function toBody(d: Draft): Record<string, unknown> {
     description: d.description,
     instructions: d.instructions,
     model: d.model.trim(),
+    checkerModel: d.checkerModel.trim() || null,
     effort: d.effort || null,
     maxTurns: num(d.maxTurns) ?? null,
     maxBudgetUsd: num(d.maxBudgetUsd) ?? null,
@@ -269,6 +272,11 @@ export function ScoutForm({
                 </Field>
                 <Field label="Model">
                   {(id) => <Input id={id} value={draft.model} onChange={(e) => set("model", e.target.value)} className="font-mono" />}
+                </Field>
+                <Field label="Checker model" hint="Runs routine interval checks on this model, such as claude-haiku-5-5. Empty: every run uses the main model.">
+                  {(id) => (
+                    <Input id={id} value={draft.checkerModel} onChange={(e) => set("checkerModel", e.target.value)} className="font-mono" placeholder="claude-haiku-5-5" />
+                  )}
                 </Field>
                 <Field label="Effort">
                   {(id) => (

@@ -11,6 +11,7 @@ const scout: Scout = {
   description: "",
   instructions: "Watch the API.",
   model: "claude-opus-5-5",
+  checkerModel: null,
   effort: null,
   maxTurns: 10,
   maxBudgetUsd: null,
@@ -40,6 +41,8 @@ const run: ScoutRun = {
   scoutId: "sct_1",
   trigger: { kind: "manual", detail: { by: "test" } },
   status: "running",
+  tier: null,
+  model: null,
   queuedAt: "",
   startedAt: "",
   finishedAt: null,
@@ -56,6 +59,7 @@ function fakeHost(log: Omit<ScoutLogEntry, "at">[]): ScoutHost {
   };
   return {
     readNotebook: nope,
+    escalate: nope,
     writeNotebook: nope,
     getState: nope,
     setState: nope,
@@ -117,6 +121,7 @@ describe("runScout", () => {
       scout,
       run,
       previousRun: null,
+      tier: "analyst",
       memory: { watches: [], standing: [], memories: [] },
       host: fakeHost(log),
       query,
@@ -146,6 +151,7 @@ describe("runScout", () => {
       scout,
       run,
       previousRun: null,
+      tier: "analyst",
       memory: { watches: [], standing: [], memories: [] },
       host: fakeHost([]),
       query: fakeQuery(
@@ -168,6 +174,7 @@ describe("runScout", () => {
       scout,
       run,
       previousRun: null,
+      tier: "analyst",
       memory: { watches: [], standing: [], memories: [] },
       host: fakeHost([]),
       query,
@@ -176,6 +183,44 @@ describe("runScout", () => {
       signal: new AbortController().signal,
     });
     expect(outcome).toMatchObject({ status: "failed", error: "spawn failed" });
+  });
+
+  test("a checker run uses the checker model, prompt and tools", async () => {
+    const seen: { prompt?: unknown; options?: Record<string, unknown> } = {};
+    const outcome = await runScout({
+      scout: { ...scout, checkerModel: "claude-haiku-5-5" },
+      run: { ...run, trigger: { kind: "interval", detail: {} } },
+      previousRun: null,
+      tier: "checker",
+      memory: { watches: [], standing: [], memories: [] },
+      host: fakeHost([]),
+      query: fakeQuery([{ type: "result", subtype: "success", is_error: false, num_turns: 2, total_cost_usd: 0.01, result: "ok" }], seen),
+      claudePath: "/bin/claude",
+      cwd: "/w",
+      signal: new AbortController().signal,
+    });
+    expect(outcome.status).toBe("succeeded");
+    expect(seen.options?.model).toBe("claude-haiku-5-5");
+    expect(String(seen.prompt)).toStartWith("Checker run run_1");
+    // The notebook stays out of a checker run.
+    expect(String(seen.prompt)).not.toContain("Quiet.");
+    expect((seen.options?.systemPrompt as { append: string }).append).toContain("You are the checker");
+  });
+
+  test("a checker run without a checker model fails", async () => {
+    const outcome = await runScout({
+      scout,
+      run,
+      previousRun: null,
+      tier: "checker",
+      memory: { watches: [], standing: [], memories: [] },
+      host: fakeHost([]),
+      query: fakeQuery([], {}),
+      claudePath: "/bin/claude",
+      cwd: "/w",
+      signal: new AbortController().signal,
+    });
+    expect(outcome).toMatchObject({ status: "failed" });
   });
 });
 

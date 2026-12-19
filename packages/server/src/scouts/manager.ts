@@ -9,6 +9,7 @@ import {
   type ScoutLogEntry,
   ScoutNotifyInputSchema,
   type ScoutRun,
+  type ScoutRunMemory,
   type ScoutRunOutputs,
   type ScoutRunTrigger,
   type ScoutTrigger,
@@ -20,6 +21,7 @@ import type { RunScoutParams, ScoutHost, ScoutRunOutcome } from "@vector/scouts"
 import { type StoreChangeEvent, VectorError, type VectorStore } from "../store.ts";
 import { signWebhookPayload } from "../webhook.ts";
 import type { ScoutStore } from "./store.ts";
+import { chooseTier, outranks, statusChanges } from "./tiers.ts";
 import { createCheckHost, createWatchHost } from "./watch-host.ts";
 
 /** Runs one scout turn. Production passes `runScout` from @vector/scouts. */
@@ -181,7 +183,7 @@ export class ScoutManager {
       [...this.active.values()].some((r) => r.scoutId === scout.id) ||
       this.queue.some((q) => q.scoutId === scout.id);
     if (busy) {
-      this.pending.set(scout.id, trigger);
+      if (outranks(trigger, this.pending.get(scout.id))) this.pending.set(scout.id, trigger);
       return { run: null, coalesced: true };
     }
     this.reserved.add(scout.id);
@@ -275,12 +277,17 @@ export class ScoutManager {
       await this.scouts.updateRun(runId, { log, outputs });
       this.emit({ type: "scout.changed", scoutId, runId });
     };
-    const host = this.createHost(scout, runId, outputs, (entry) => {
+    const escalations: string[] = [];
+    const host = this.createHost(scout, runId, outputs, escalations, (entry) => {
       log.push({ at: nowIso(), ...entry });
       flushTimer ??= setTimeout(() => void flush(), LOG_FLUSH_MS);
     });
+    const memory = await this.scouts.watches.runMemory(scoutId);
+    const { tier, reason: why } = chooseTier(scout, run.trigger, memory);
+    const model = tier === "checker" && scout.checkerModel ? scout.checkerModel : scout.model;
+    log.push({ at: nowIso(), type: "system", text: `${tier === "checker" ? "Checker" : "Analyst"} run on ${model}. ${why}` });
 
-    await this.scouts.updateRun(runId, { status: "running", startedAt: nowIso() });
+    await this.scouts.updateRun(runId, { status: "running", startedAt: nowIso(), tier, model });
     this.emit({ type: "scout.changed", scoutId, runId });
 
     const timeout =
@@ -308,7 +315,8 @@ export class ScoutManager {
           scout,
           run,
           previousRun: await this.scouts.previousRun(scoutId, runId),
-          memory: await this.scouts.watches.runMemory(scoutId),
+          tier,
+          memory,
           host,
           claudePath,
           cwd,
@@ -341,6 +349,28 @@ export class ScoutManager {
       log,
     });
     this.emit({ type: "scout.changed", scoutId, runId });
+    if (tier === "checker" && outcome.status !== "cancelled") {
+      // The run is recorded; a failed escalation must not mark it failed.
+      await this.escalate(scoutId, runId, outcome, memory, escalations).catch((err) => console.error(`escalation after ${runId} failed:`, err));
+    }
+  }
+
+  /**
+   * Start an analyst run after a checker run that asked for one, saw a
+   * signal change to or from breach or unknown, or failed. The analyst run
+   * waits as the scout's follow-up, since this run still counts as active.
+   */
+  private async escalate(
+    scoutId: string,
+    runId: string,
+    outcome: ScoutRunOutcome,
+    before: ScoutRunMemory,
+    asked: string[],
+  ): Promise<void> {
+    const reasons = [...asked, ...statusChanges(before, await this.scouts.watches.runMemory(scoutId))];
+    if (outcome.status === "failed") reasons.push(`The checker run failed: ${outcome.error ?? "no error given"}`);
+    if (!reasons.length) return;
+    await this.dispatch(scoutId, { kind: "escalation", detail: { escalatedFrom: runId, reasons } });
   }
 
   /** The Vector side of a run: every write is tagged with the scout and run. */
@@ -348,6 +378,7 @@ export class ScoutManager {
     scout: Scout,
     runId: string,
     outputs: ScoutRunOutputs,
+    escalations: string[],
     log: ScoutHost["log"],
   ): ScoutHost {
     const source = scoutSource(scout.name);
@@ -372,6 +403,10 @@ export class ScoutManager {
     return {
       ...createWatchHost(scouts.watches, async () => scout.id, { kind: "run", runId }, changed),
       ...createCheckHost(scouts.watches, scout.id, runId, changed),
+      async escalate(reasons) {
+        escalations.push(...reasons);
+        return { escalated: true, note: "Vector starts an analyst run when you finish." };
+      },
       async readNotebook() {
         const current = await scouts.getScout(scout.id);
         return { bodyMd: current.notebookMd, revision: current.notebookRevision };

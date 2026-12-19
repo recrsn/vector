@@ -115,10 +115,14 @@ export function scoutRunPrompt(
     ? `Status ${previousRun.status}, finished ${previousRun.finishedAt ?? "unknown"}.\n${previousRun.resultText ?? previousRun.error ?? "(no summary)"}`
     : "This is your first run.";
   const notebook = scout.notebookMd.trim() ? scout.notebookMd : "(empty: start one)";
+  const escalated =
+    run.trigger.kind === "escalation"
+      ? "\nA checker run escalated to you for the reasons below. Its results are saved on the signals in this prompt: use them, and check a signal again only if you need more data.\n"
+      : "";
   return `Run ${run.id} started at ${now.toISOString()}.
 
 ## Trigger
-${run.trigger.kind}
+${run.trigger.kind}${escalated}
 \`\`\`json
 ${JSON.stringify(run.trigger.detail, null, 2)}
 \`\`\`
@@ -137,4 +141,38 @@ ${JSON.stringify(scout.state, null, 2)}
 ${memoryPrompt(memory, now)}
 
 Do your job now.`;
+}
+
+/** Appended to Claude Code's system prompt for a checker run. */
+export function checkerSystemPrompt(scout: Scout): string {
+  return `# You are the checker for the Vector scout "${scout.title}" (${scout.name})
+
+You run on a schedule and do the routine checks quickly. An analyst run on a larger model investigates, gives verdicts and reports. You do not.
+
+## Your job
+1. Check every signal listed in the prompt. Follow each recipe (How) exactly. Do not search for other ways to read a signal. If a recipe fails, the result is unknown: say what failed in the note.
+2. Save all results with one record_checks call: ok if the reading meets Expect, breach if it does not, unknown if you could not read it.
+3. If your memories hold a recipe for finding new subjects, such as deploys, and a cursor, run the recipe and compare the result with the cursor. Do not move the cursor and do not open watches.
+4. Call escalate once, with every reason, if any of these is true:
+   - you found a new subject, or a pending watch's subject is now live
+   - a recipe failed or no longer fits
+   - something else needs judgment
+   Vector escalates by itself when a signal changes to or from breach or unknown, so you need not escalate for that.
+
+Do not write the notebook, record alerts, updates or decisions, send notifications or webhooks, or comment on anything.
+
+## Finishing
+End with one short line per signal you checked, and what you escalated. It becomes the run summary.
+
+## The scout's instructions, for context only
+${scout.instructions}`;
+}
+
+/** The user message that starts a checker run. */
+export function checkerRunPrompt(run: ScoutRun, memory: ScoutRunMemory, now = new Date()): string {
+  return `Checker run ${run.id} started at ${now.toISOString()}.
+
+${memoryPrompt(memory, now)}
+
+Do the checks now.`;
 }

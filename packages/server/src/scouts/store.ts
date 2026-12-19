@@ -8,6 +8,7 @@ import {
   type ScoutRunDetail,
   type ScoutRunOutputs,
   type ScoutRunStatus,
+  type ScoutRunTier,
   type ScoutRunTrigger,
   type ScoutStatus,
   type ScoutTriggerKind,
@@ -51,6 +52,8 @@ function mapRun(row: ScoutRunRow): ScoutRun {
       detail: parse(row.trigger_detail_json, {}),
     },
     status: row.status as ScoutRunStatus,
+    tier: (row.tier as ScoutRunTier | null) ?? null,
+    model: row.model,
     queuedAt: row.queued_at,
     startedAt: row.started_at,
     finishedAt: row.finished_at,
@@ -116,6 +119,7 @@ export class ScoutStore {
       description: row.description,
       instructions: row.instructions,
       model: row.model,
+      checkerModel: row.checker_model,
       effort: (row.effort as Scout["effort"]) ?? null,
       maxTurns: row.max_turns,
       maxBudgetUsd: row.max_budget_usd,
@@ -174,6 +178,7 @@ export class ScoutStore {
         description: input.description,
         instructions: input.instructions,
         model: input.model,
+        checker_model: input.checkerModel ?? null,
         effort: input.effort ?? null,
         max_turns: input.maxTurns ?? null,
         max_budget_usd: input.maxBudgetUsd ?? null,
@@ -202,6 +207,7 @@ export class ScoutStore {
     if (patch.description !== undefined) values.description = patch.description;
     if (patch.instructions !== undefined) values.instructions = patch.instructions;
     if (patch.model !== undefined) values.model = patch.model;
+    if ("checkerModel" in patch) values.checker_model = patch.checkerModel ?? null;
     if ("effort" in patch) values.effort = patch.effort ?? null;
     if ("maxTurns" in patch) values.max_turns = patch.maxTurns ?? null;
     if ("maxBudgetUsd" in patch) values.max_budget_usd = patch.maxBudgetUsd ?? null;
@@ -324,6 +330,8 @@ export class ScoutStore {
         trigger_kind: trigger.kind,
         trigger_detail_json: JSON.stringify(trigger.detail),
         status: "queued",
+        tier: null,
+        model: null,
         queued_at: nowIso(),
         started_at: null,
         finished_at: null,
@@ -342,6 +350,8 @@ export class ScoutStore {
     runId: string,
     patch: Partial<{
       status: ScoutRunStatus;
+      tier: ScoutRunTier;
+      model: string;
       startedAt: string;
       finishedAt: string;
       numTurns: number | null;
@@ -354,6 +364,8 @@ export class ScoutStore {
   ): Promise<void> {
     const values: Partial<ScoutRunRow> = {};
     if (patch.status !== undefined) values.status = patch.status;
+    if (patch.tier !== undefined) values.tier = patch.tier;
+    if (patch.model !== undefined) values.model = patch.model;
     if (patch.startedAt !== undefined) values.started_at = patch.startedAt;
     if (patch.finishedAt !== undefined) values.finished_at = patch.finishedAt;
     if (patch.numTurns !== undefined) values.num_turns = patch.numTurns;

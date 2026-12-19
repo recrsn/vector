@@ -487,6 +487,11 @@ const SCOUT_TOOL_DEFINITIONS = [
         description: { type: "string" },
         instructions: { type: "string", description: "Markdown: what to watch, how to judge it, when to report." },
         model: { type: "string", description: "Defaults to claude-opus-5-5." },
+        checkerModel: {
+          type: ["string", "null"],
+          description:
+            "Set (such as claude-haiku-5-5) to run routine interval wakes as cheap checker runs that re-read saved signal recipes and escalate to the main model. Null runs every wake on the main model.",
+        },
         effort: { type: "string", enum: ["low", "medium", "high", "xhigh", "max"] },
         maxTurns: { type: "integer", minimum: 1 },
         maxBudgetUsd: { type: "number" },

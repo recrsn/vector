@@ -1,7 +1,7 @@
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import type { ScoutHost } from "./host.ts";
-import { checkTool, watchTools } from "./watch-tools.ts";
+import { CHECKER_WATCH_TOOLS, checkTool, watchTools } from "./watch-tools.ts";
 
 /** The in-process MCP server name. Tools show to the model as mcp__vector__<name>. */
 export const SCOUT_MCP_SERVER = "vector";
@@ -235,6 +235,29 @@ export function createScoutTools(host: ScoutHost) {
       ),
       ...watchTools(host, guard),
       checkTool(host, guard),
+    ],
+  });
+}
+
+/**
+ * A checker run's tools: save check results, read watches and memories, and
+ * escalate. It cannot open or close watches, move a cursor or report.
+ */
+export function createCheckerTools(host: ScoutHost) {
+  return createSdkMcpServer({
+    name: SCOUT_MCP_SERVER,
+    version: "0.1.0",
+    alwaysLoad: true,
+    tools: [
+      checkTool(host, guard),
+      ...watchTools(host, guard).filter((t) => CHECKER_WATCH_TOOLS.has(t.name)),
+      tool(
+        "escalate",
+        "Ask for an analyst run on the main model after you finish. Call it once, with every reason: a new subject found, a pending subject now live, a recipe that failed, or anything that needs judgment.",
+        { reasons: z.array(z.string().min(1)).min(1).describe("One short sentence per reason.") },
+        guard(async ({ reasons }) => host.escalate(reasons)),
+        { annotations: WRITE },
+      ),
     ],
   });
 }

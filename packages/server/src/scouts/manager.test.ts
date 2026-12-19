@@ -228,4 +228,105 @@ describe("scouts", () => {
     expect(after).toMatchObject({ effort: null, maxTurns: null, maxBudgetUsd: null, timeoutMinutes: null, cwd: null });
     app.close();
   });
+
+  describe("tiers", () => {
+    /** A scout with a checker model and one standing signal that last read ok. */
+    async function tiered(checkerModel: string | null = "claude-haiku-5-5") {
+      const scout = await scouts.createScout(input({ checkerModel: checkerModel ?? undefined, enabled: true, triggers: [{ kind: "interval", everyMinutes: 30 }] }));
+      const { signal } = await scouts.watches.upsertSignal(
+        scout.id,
+        null,
+        { name: "API health", how: "curl -s localhost/health", expect: "ok" },
+        { kind: "setup" },
+      );
+      await scouts.watches.recordChecks(scout.id, null, [{ signalId: signal.id, status: "ok", value: "200" }]);
+      return { scout, signal };
+    }
+    const interval = { kind: "interval" as const, detail: {} };
+
+    test("a routine interval wake runs the checker; other wakes run the analyst", async () => {
+      const { scout } = await tiered();
+      const { run } = await manager.dispatch(scout.id, interval);
+      await manager.idle();
+      expect(calls.map((c) => c.tier)).toEqual(["checker"]);
+      expect(await scouts.getRun(run!.id)).toMatchObject({ tier: "checker", model: "claude-haiku-5-5" });
+
+      await manager.dispatch(scout.id, { kind: "manual", detail: {} });
+      await manager.idle();
+      expect(calls.map((c) => c.tier)).toEqual(["checker", "analyst"]);
+      expect((await scouts.listRuns(scout.id, 1))[0]).toMatchObject({ tier: "analyst", model: "claude-opus-5-5" });
+    });
+
+    test("without a checker model, or with a signal that has no recipe, an interval wake runs the analyst", async () => {
+      const { scout } = await tiered(null);
+      await manager.dispatch(scout.id, interval);
+      await manager.idle();
+      await scouts.updateScout(scout.id, { checkerModel: "claude-haiku-5-5" });
+      await scouts.watches.upsertSignal(scout.id, null, { name: "Queue depth" }, { kind: "setup" });
+      await manager.dispatch(scout.id, interval);
+      await manager.idle();
+      expect(calls.map((c) => c.tier)).toEqual(["analyst", "analyst"]);
+    });
+
+    test("a breach the checker saves starts one analyst run with the reason", async () => {
+      const { scout, signal } = await tiered();
+      behavior = async ({ host, tier }) => {
+        if (tier === "checker") await host.recordChecks({ checks: [{ signalId: signal.id, status: "breach", value: "500" }] });
+        return DONE;
+      };
+      const { run } = await manager.dispatch(scout.id, interval);
+      await manager.idle();
+      expect(calls.map((c) => c.tier)).toEqual(["checker", "analyst"]);
+      expect(calls[1]!.run.trigger).toEqual({
+        kind: "escalation",
+        detail: { escalatedFrom: run!.id, reasons: ["API health went from ok to breach (500)."] },
+      });
+    });
+
+    test("a checker that asks escalates; a quiet or cancelled checker does not", async () => {
+      const { scout, signal } = await tiered();
+      behavior = async ({ host, tier }) => {
+        await host.recordChecks({ checks: [{ signalId: signal.id, status: "ok", value: "200" }] });
+        if (tier === "checker") await host.escalate(["Deploy 41 is new."]);
+        return DONE;
+      };
+      await manager.dispatch(scout.id, interval);
+      await manager.idle();
+      expect(calls.map((c) => c.tier)).toEqual(["checker", "analyst"]);
+      expect(calls[1]!.run.trigger.detail.reasons).toEqual(["Deploy 41 is new."]);
+
+      behavior = async ({ host }) => {
+        await host.recordChecks({ checks: [{ signalId: signal.id, status: "ok", value: "200" }] });
+        return DONE;
+      };
+      await manager.dispatch(scout.id, interval);
+      await manager.idle();
+      expect(calls).toHaveLength(3);
+    });
+
+    test("a failed checker escalates", async () => {
+      const { scout } = await tiered();
+      behavior = async ({ tier }) => (tier === "checker" ? { ...DONE, status: "failed", error: "recipe broke" } : DONE);
+      await manager.dispatch(scout.id, interval);
+      await manager.idle();
+      expect(calls.map((c) => c.tier)).toEqual(["checker", "analyst"]);
+      expect(calls[1]!.run.trigger.detail.reasons).toEqual(["The checker run failed: recipe broke"]);
+    });
+
+    test("an interval that arrives during a run does not replace a waiting escalation", async () => {
+      const { scout } = await tiered();
+      let first = true;
+      behavior = async () => {
+        if (first) {
+          first = false;
+          await manager.dispatch(scout.id, { kind: "escalation", detail: { reasons: ["x"] } });
+          await manager.dispatch(scout.id, interval);
+        }
+        return DONE;
+      };
+      await manager.dispatch(scout.id, { kind: "manual", detail: {} });
+      await manager.idle();
+      expect(calls.map((c) => c.run.trigger.kind)).toEqual(["manual", "escalation"]);
+    });
+  });
 });

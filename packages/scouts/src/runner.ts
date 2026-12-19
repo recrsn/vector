@@ -1,7 +1,7 @@
 import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { RunScoutParams, ScoutRunOutcome } from "./host.ts";
-import { scoutRunPrompt, scoutSystemPrompt } from "./prompt.ts";
-import { SCOUT_MCP_SERVER, createScoutTools } from "./tools.ts";
+import { checkerRunPrompt, checkerSystemPrompt, scoutRunPrompt, scoutSystemPrompt } from "./prompt.ts";
+import { SCOUT_MCP_SERVER, createCheckerTools, createScoutTools } from "./tools.ts";
 
 function clip(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max)}…` : text;
@@ -51,15 +51,20 @@ export async function runScout(params: RunScoutParams): Promise<ScoutRunOutcome>
   signal.addEventListener("abort", onAbort, { once: true });
   if (signal.aborted) onAbort();
 
+  const checker = params.tier === "checker";
+  const model = checker ? scout.checkerModel : scout.model;
+  if (!model) {
+    return { status: "failed", numTurns: null, costUsd: null, resultText: null, error: "A checker run needs the scout's checker model." };
+  }
   const options: Options = {
     abortController,
     cwd: params.cwd,
-    model: scout.model,
+    model,
     ...(scout.effort ? { effort: scout.effort } : {}),
     ...(scout.maxTurns != null ? { maxTurns: scout.maxTurns } : {}),
     ...(scout.maxBudgetUsd != null ? { maxBudgetUsd: scout.maxBudgetUsd } : {}),
     pathToClaudeCodeExecutable: params.claudePath,
-    systemPrompt: { type: "preset", preset: "claude_code", append: scoutSystemPrompt(scout) },
+    systemPrompt: { type: "preset", preset: "claude_code", append: checker ? checkerSystemPrompt(scout) : scoutSystemPrompt(scout) },
     // The person chose no tool limits: scouts run unattended with every tool.
     permissionMode: "bypassPermissions",
     allowDangerouslySkipPermissions: true,
@@ -68,14 +73,15 @@ export async function runScout(params: RunScoutParams): Promise<ScoutRunOutcome>
     persistSession: false,
     mcpServers: {
       ...scout.mcpServers,
-      [SCOUT_MCP_SERVER]: createScoutTools(host),
+      [SCOUT_MCP_SERVER]: checker ? createCheckerTools(host) : createScoutTools(host),
     },
     env: { ...process.env, CLAUDE_AGENT_SDK_CLIENT_APP: "vector-scouts/0.1.0" },
   };
 
   try {
     let outcome: ScoutRunOutcome | null = null;
-    for await (const msg of params.query({ prompt: scoutRunPrompt(scout, run, previousRun, params.memory), options })) {
+    const prompt = checker ? checkerRunPrompt(run, params.memory) : scoutRunPrompt(scout, run, previousRun, params.memory);
+    for await (const msg of params.query({ prompt, options })) {
       logMessage(params, msg);
       if (msg.type === "result") {
         if (msg.subtype === "success" && !msg.is_error) {

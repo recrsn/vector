@@ -34,7 +34,14 @@ export const ScoutTriggerSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("webhook") }),
 ]);
 export type ScoutTrigger = z.infer<typeof ScoutTriggerSchema>;
-export type ScoutTriggerKind = ScoutTrigger["kind"] | "manual";
+/** What started a run: a configured trigger, a person, or a checker run that escalated. */
+export type ScoutTriggerKind = ScoutTrigger["kind"] | "manual" | "escalation";
+
+/**
+ * A checker run follows saved signal recipes on the cheap checker model and
+ * escalates; an analyst run does the whole job on the scout's main model.
+ */
+export type ScoutRunTier = "checker" | "analyst";
 
 /** A named outbound webhook the scout may post to with send_webhook. */
 export const ScoutWebhookTargetSchema = z.object({
@@ -64,6 +71,8 @@ export const ScoutMcpServerSchema = z.union([
 export type ScoutMcpServer = z.infer<typeof ScoutMcpServerSchema>;
 
 export const DEFAULT_SCOUT_MODEL = "claude-opus-5-5";
+/** The model the setup agent suggests for checker runs. */
+export const DEFAULT_CHECKER_MODEL = "claude-haiku-5-5";
 
 const scoutConfigShape = {
   name: z
@@ -75,6 +84,11 @@ const scoutConfigShape = {
   /** What the scout watches and how it reports, in Markdown. */
   instructions: z.string().min(1),
   model: z.string().min(1).max(120).default(DEFAULT_SCOUT_MODEL),
+  /**
+   * Set to run routine interval wakes as checker runs on this model. Leave
+   * unset to run every wake on the main model.
+   */
+  checkerModel: z.string().min(1).max(120).optional(),
   effort: ScoutEffortSchema.optional(),
   maxTurns: z.number().int().min(1).optional(),
   maxBudgetUsd: z.number().positive().optional(),
@@ -96,6 +110,7 @@ export const ScoutPatchSchema = z
   .omit({ name: true })
   .partial()
   .extend({
+    checkerModel: z.string().min(1).max(120).nullable().optional(),
     effort: ScoutEffortSchema.nullable().optional(),
     maxTurns: z.number().int().min(1).nullable().optional(),
     maxBudgetUsd: z.number().positive().nullable().optional(),
@@ -124,6 +139,7 @@ export interface Scout {
   description: string;
   instructions: string;
   model: string;
+  checkerModel: string | null;
   effort: z.infer<typeof ScoutEffortSchema> | null;
   maxTurns: number | null;
   maxBudgetUsd: number | null;
@@ -186,6 +202,9 @@ export interface ScoutRun {
   scoutId: string;
   trigger: ScoutRunTrigger;
   status: ScoutRunStatus;
+  /** Set when the run starts. */
+  tier: ScoutRunTier | null;
+  model: string | null;
   queuedAt: string;
   startedAt: string | null;
   finishedAt: string | null;

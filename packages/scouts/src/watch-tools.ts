@@ -107,6 +107,9 @@ export function watchTools(host: WatchHost, guard: Guard) {
   ];
 }
 
+/** The watch tools a checker run may use: it reads, and never changes watches or memories. */
+export const CHECKER_WATCH_TOOLS = new Set(["list_watches", "get_watch", "recall"]);
+
 /** Saving check results is for runs only: the setup thread does not monitor. */
 export function checkTool(host: { recordChecks(input: Record<string, unknown>): Promise<unknown> }, guard: Guard) {
   return tool(

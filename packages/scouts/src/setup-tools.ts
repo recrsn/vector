@@ -67,6 +67,7 @@ Fields:
 - instructions: Markdown. The scout's whole job: what to check, how, the thresholds, and when to report what.
 - triggers: an array. {"kind":"interval","everyMinutes":60}; {"kind":"event","changes":["created"],"itemKinds":["alert"],"severities":["P0","P1"],"sources":["…"],"categories":["…"],"cooldownSeconds":0}; {"kind":"webhook"}. An empty array means it runs only when started.
 - model (default claude-opus-5-5), effort (low|medium|high|xhigh|max), maxTurns, maxBudgetUsd, timeoutMinutes, cwd.
+- checkerModel: set it (claude-haiku-5-5) to run routine interval wakes as cheap checker runs that only re-read saved signal recipes and escalate to the main model; null runs every wake on the main model.
 - webhooks: [{"name":"ops","url":"https://…","secret":"…"}], the targets the scout may post to.
 - mcpServers: extra MCP servers in Claude Code format.
 - enabled: boolean.`,
@@ -77,6 +78,7 @@ Fields:
           instructions: z.string().optional(),
           triggers: z.array(z.record(z.string(), z.unknown())).optional(),
           model: z.string().optional(),
+          checkerModel: z.string().nullable().optional(),
           effort: z.string().nullable().optional(),
           maxTurns: z.number().nullable().optional(),
           maxBudgetUsd: z.number().nullable().optional(),

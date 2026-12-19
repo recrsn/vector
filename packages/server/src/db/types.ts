@@ -126,6 +126,7 @@ export interface ScoutsTable {
   max_turns: number | null;
   max_budget_usd: number | null;
   timeout_minutes: number | null;
+  checker_model: string | null;
   cwd: string | null;
   mcp_servers_json: string;
   triggers_json: string;
@@ -146,6 +147,8 @@ export interface ScoutRunsTable {
   trigger_kind: string;
   trigger_detail_json: string;
   status: string;
+  tier: string | null;
+  model: string | null;
   queued_at: string;
   started_at: string | null;
   finished_at: string | null;

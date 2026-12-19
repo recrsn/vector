@@ -36,8 +36,10 @@ function headline(e: ScoutTimelineEvent, scoutName: string): { icon: ReactNode; 
         tone: failed ? "bad" : live ? "live" : undefined,
         title: (
           <span className="truncate">
-            {live ? "Running" : failed ? `Run ${r.status}` : "Ran"}
-            <span className="text-muted-foreground">{r.trigger.kind === "manual" ? ", started by hand" : `, ${r.trigger.kind}`}</span>
+            {r.tier === "checker" ? (live ? "Checking" : failed ? `Check ${r.status}` : "Checked") : live ? "Running" : failed ? `Run ${r.status}` : "Ran"}
+            <span className="text-muted-foreground">
+              {r.trigger.kind === "manual" ? ", started by hand" : r.trigger.kind === "escalation" ? ", escalated by a check" : `, ${r.trigger.kind}`}
+            </span>
             {facts.length > 0 && <span className="text-muted-foreground">, {facts.join(", ")}</span>}
           </span>
         ),

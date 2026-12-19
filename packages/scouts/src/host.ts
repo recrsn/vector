@@ -1,4 +1,4 @@
-import type { Scout, ScoutLogEntry, ScoutRun, ScoutRunMemory } from "@vector/shared";
+import type { Scout, ScoutLogEntry, ScoutRun, ScoutRunMemory, ScoutRunTier } from "@vector/shared";
 import type { query } from "@anthropic-ai/claude-agent-sdk";
 
 /**
@@ -21,6 +21,8 @@ export type ScoutHost = {
   sendWebhook(target: string, event: string, payload: unknown): Promise<{ status: number }>;
   /** Save the results of checking signals. Only runs check. */
   recordChecks(input: Record<string, unknown>): Promise<unknown>;
+  /** Ask Vector for an analyst run after this one. Only checker runs escalate. */
+  escalate(reasons: string[]): Promise<unknown>;
   log(entry: Omit<ScoutLogEntry, "at">): void;
 } & WatchHost;
 
@@ -47,6 +49,8 @@ export interface RunScoutParams {
   scout: Scout;
   run: ScoutRun;
   previousRun: ScoutRun | null;
+  /** Checker runs use scout.checkerModel and only check signals. */
+  tier: ScoutRunTier;
   /** Open watches, standing signals and memories at the start of the run. */
   memory: ScoutRunMemory;
   host: ScoutHost;

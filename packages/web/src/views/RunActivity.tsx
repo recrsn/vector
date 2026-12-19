@@ -108,6 +108,8 @@ function describe({ name, args }: Tool): { title: string; icon: LucideIcon } {
       const n = Array.isArray(args.checks) ? args.checks.length : 0;
       return { title: n ? `Saved ${n} check result${n === 1 ? "" : "s"}` : "Saved check results", icon: Activity };
     }
+    case "escalate":
+      return { title: "Asked for an analyst run", icon: Activity };
     case "remember":
       return { title: `Saved the memory${quote("key")}`, icon: Brain };
     case "forget":
