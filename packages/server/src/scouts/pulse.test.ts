@@ -73,6 +73,8 @@ describe("scout pulses", () => {
     // Another scout's alert does not break or colour this scout's pulse.
     await scouts.createScout(ScoutInputSchema.parse({ name: "other", title: "Other", instructions: "x" }));
     await store.recordAlert(RecordAlertInputSchema.parse({ title: "Other", summary: "s", severity: "P2", source: "scout:other", dedupeKey: "o" }));
+    // Both alerts fire on 12-19, before NOW, whatever the clock says.
+    await ctx.db.updateTable("alert_timeline_entries").set({ created_at: at("2026-12-19T05:00:00Z"), last_at: at("2026-12-19T05:00:00Z") }).execute();
     const [only] = await scoutPulses(ctx.db, IST, NOW, scout.id);
     expect(only!.history.cells.at(-1)!.alerts).toBe(1);
 
