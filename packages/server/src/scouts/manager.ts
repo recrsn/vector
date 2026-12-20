@@ -8,6 +8,7 @@ import {
   type ScoutLogEntry,
   ScoutNotifyInputSchema,
   type ScoutRun,
+  type ScoutClosedAlert,
   type ScoutOpenAlert,
   type ScoutRunMemory,
   NOTEBOOK_MAX_CHARS,
@@ -47,6 +48,13 @@ export interface ScoutChange {
 }
 
 const LOG_FLUSH_MS = 1500;
+/** How many closed alerts a run sees. */
+const CLOSED_ALERTS_SHOWN = 10;
+
+/** A dedupe key as the scout gave it, without the scout's source prefix. */
+function ownKey(source: string, key: string | null): string | null {
+  return key?.startsWith(`${source}:`) ? key.slice(source.length + 1) : key;
+}
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -296,7 +304,11 @@ export class ScoutManager {
       flushTimer ??= setTimeout(() => void flush(), LOG_FLUSH_MS);
     });
     // The snapshot before scripts run is what escalation compares against.
-    const before: ScoutRunMemory = { ...(await this.scouts.watches.runMemory(scoutId)), alerts: await this.openAlerts(scout) };
+    const before: ScoutRunMemory = {
+      ...(await this.scouts.watches.runMemory(scoutId)),
+      alerts: await this.openAlerts(scout),
+      closedAlerts: await this.closedAlerts(scout),
+    };
     const previousRun = await this.scouts.previousRun(scoutId, runId);
     const startedAt = nowIso();
     const { tier, reason: why } = chooseTier(scout, run.trigger, previousRun, before, new Date(startedAt));
@@ -319,7 +331,7 @@ export class ScoutManager {
       log.push({ at: nowIso(), type: "system", text: `Vector ran the script recipes:\n${scripted.lines.join("\n")}` });
       this.emit({ type: "scout.changed", scoutId, runId });
     }
-    const after: ScoutRunMemory = scripted.checks.length ? { ...(await this.scouts.watches.runMemory(scoutId)), alerts: before.alerts } : before;
+    const after: ScoutRunMemory = scripted.checks.length ? { ...(await this.scouts.watches.runMemory(scoutId)), alerts: before.alerts, closedAlerts: before.closedAlerts } : before;
     // A checker run only needs a model for MCP recipes.
     const memory = tier === "checker" ? mcpOnly(after) : after;
     const needsModel = tier === "analyst" || liveSignals(memory).length > 0;
@@ -422,13 +434,20 @@ export class ScoutManager {
     );
     return lists.flat().map((item) => ({
       itemId: item.id,
-      dedupeKey: item.dedupeKey?.startsWith(`${source}:`) ? item.dedupeKey.slice(source.length + 1) : item.dedupeKey,
+      dedupeKey: ownKey(source, item.dedupeKey),
       title: item.title,
       summary: item.summary,
       severity: item.severity,
       status: item.status,
       updatedAt: item.updatedAt,
     }));
+  }
+
+  /** The scout's alerts that people or agents closed lately, with the keys it gave them. */
+  private async closedAlerts(scout: Scout): Promise<ScoutClosedAlert[]> {
+    const source = scoutSource(scout.name);
+    const closed = await this.store.closedAlerts(source, CLOSED_ALERTS_SHOWN);
+    return closed.map((a) => ({ ...a, dedupeKey: ownKey(source, a.dedupeKey) }));
   }
 
   /**
@@ -602,6 +621,9 @@ export class ScoutManager {
 
   private async handleItemChange(change: StoreChangeEvent): Promise<void> {
     if (this.closed) return;
+    if (change.reason === "false_alarm") {
+      await this.learnFromFalseAlarm(change).catch((err) => console.error("false-alarm run failed to start:", err));
+    }
     const scouts = await this.scouts.listScouts();
     for (const scout of scouts) {
       if (!scout.enabled) continue;
@@ -630,6 +652,27 @@ export class ScoutManager {
         },
       });
     }
+  }
+
+  /** A person or agent closed a scout's alert as a false alarm: start a run so the scout learns now. */
+  private async learnFromFalseAlarm(change: StoreChangeEvent): Promise<void> {
+    const item = change.item;
+    if (item.kind !== "alert" || !item.source?.startsWith("scout:")) return;
+    const scout = await this.scouts.findScout(item.source.slice("scout:".length));
+    if (!scout || scoutSource(scout.name) !== item.source) return;
+    const via = change.mcpEvent?.payload.resolvedVia;
+    const note = change.mcpEvent?.payload.note;
+    await this.dispatch(scout.id, {
+      kind: "feedback",
+      detail: {
+        itemId: item.id,
+        dedupeKey: ownKey(item.source, item.dedupeKey),
+        title: item.title,
+        reason: change.reason,
+        closedBy: via === "ui" ? "person" : "agent",
+        note: typeof note === "string" ? note : null,
+      },
+    });
   }
 
   /** Start interval runs that are due, and runs for watches whose wake has come. */

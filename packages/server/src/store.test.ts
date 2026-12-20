@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { createDatabase, type DbContext } from "./db/client.ts";
-import { VectorError, VectorStore } from "./store.ts";
+import { type StoreChangeEvent, VectorError, VectorStore } from "./store.ts";
 
 describe("VectorStore (Kysely + bun:sqlite)", () => {
   let ctx: DbContext;
@@ -307,6 +307,42 @@ describe("VectorStore (Kysely + bun:sqlite)", () => {
     await expect(
       store.updateItem({ itemId: first.item.id, status: "archived" }, "ui"),
     ).rejects.toBeInstanceOf(VectorError);
+  });
+
+  it("closes an alert as a false alarm and lists the alerts people closed, newest first", async () => {
+    const changes: StoreChangeEvent[] = [];
+    store.onChange((c) => changes.push(c));
+    const alert = (key: string) =>
+      store.recordAlert({ title: `Alert ${key}`, summary: "s", category: "scout", severity: "P2", state: "firing", source: "scout:prod", dedupeKey: `scout:prod:${key}` });
+    const a = (await alert("a")).item;
+    const b = (await alert("b")).item;
+    await alert("c");
+    await store.recordAlert({ title: "Other", summary: "s", category: "scout", severity: "P2", state: "firing", source: "scout:other", dedupeKey: "o" });
+
+    const { item, mcpEvent } = await store.updateItem({ itemId: a.id, status: "resolved", reason: "false_alarm", note: " Retries during deploy " }, "ui");
+    expect(item.status).toBe("resolved");
+    expect(mcpEvent?.payload).toMatchObject({ status: "resolved", reason: "false_alarm", note: "Retries during deploy", resolvedVia: "ui" });
+    expect(changes.at(-1)).toMatchObject({ type: "item.updated", reason: "false_alarm" });
+    const detail = await store.getItem({ itemId: a.id });
+    expect(detail?.timeline?.at(-1)).toMatchObject({ kind: "status", actor: "ui", reason: "false_alarm", note: "Retries during deploy" });
+    expect(detail?.latestResolution).toMatchObject({ action: "resolved", reason: "false_alarm" });
+    expect((await store.listLedger())[0]).toMatchObject({ itemId: a.id, reason: "false_alarm" });
+
+    await store.updateItem({ itemId: b.id, status: "silenced" }, "mcp");
+    // The scout raises the false alarm again: it stays listed, firing now.
+    await alert("a");
+    const closed = await store.closedAlerts("scout:prod");
+    expect(closed.map((c) => [c.dedupeKey, c.status, c.closedAs, c.closedBy, c.reason])).toEqual([
+      ["scout:prod:b", "silenced", "silenced", "mcp", null],
+      ["scout:prod:a", "firing", "resolved", "ui", "false_alarm"],
+    ]);
+    expect(await store.closedAlerts("scout:prod", 1)).toHaveLength(1);
+
+    // A reason goes only with closing an alert.
+    await expect(store.updateItem({ itemId: b.id, status: "acknowledged", reason: "false_alarm" }, "ui")).rejects.toBeInstanceOf(VectorError);
+    await expect(store.updateItem({ itemId: a.id, reason: "false_alarm" }, "ui")).rejects.toBeInstanceOf(VectorError);
+    const { item: update } = await store.recordUpdate({ title: "Deployed", summary: "v2", category: "update", severity: "info" });
+    await expect(store.updateItem({ itemId: update.id, status: "archived", reason: "false_alarm" }, "ui")).rejects.toBeInstanceOf(VectorError);
   });
 
   it("waits for a decision until it is answered, times out, or is aborted", async () => {

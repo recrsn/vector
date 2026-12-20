@@ -1,4 +1,4 @@
-import type { VectorItem } from "@vector/shared";
+import type { AlertCloseReason, VectorItem } from "@vector/shared";
 
 export type ActionTone = "primary" | "neutral" | "danger" | "quiet";
 
@@ -9,7 +9,12 @@ export type ActionIntent =
       optionIds?: string[];
       answer?: string;
     }
-  | { type: "status"; status: "firing" | "acknowledged" | "resolved" | "silenced" | "archived" };
+  | {
+      type: "status";
+      status: "firing" | "acknowledged" | "resolved" | "silenced" | "archived";
+      /** Why the alert is closed. Only with status "resolved". */
+      reason?: AlertCloseReason;
+    };
 
 export interface ItemAction {
   id: string;
@@ -135,6 +140,13 @@ export function actionsFor(item: VectorItem): ItemAction[] {
         intent: { type: "status", status: "acknowledged" },
       });
     }
+    actions.push({
+      id: "false-alarm",
+      label: "False alarm",
+      doneLabel: "Closed as a false alarm",
+      tone: "neutral",
+      intent: { type: "status", status: "resolved", reason: "false_alarm" },
+    });
     actions.push({
       id: "silence",
       label: "Silence",

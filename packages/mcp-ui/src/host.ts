@@ -167,7 +167,7 @@ export async function act(
             expectedRevision: item.revision,
           },
         }
-      : { name: "update_item", arguments: { itemId: item.id, status: intent.status, note } };
+      : { name: "update_item", arguments: { itemId: item.id, status: intent.status, reason: intent.reason, note } };
   // Vector reports a stale revision as a JSON-RPC error, which the host passes back as a rejection.
   const result = await app.callServerTool(call).catch(() => undefined);
   const next = structured(result, hasItem)?.item;

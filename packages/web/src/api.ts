@@ -101,7 +101,7 @@ export async function act(
       : await fetch(`/api/items/${id}`, {
           method: "PATCH",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ status: intent.status, note }),
+          body: JSON.stringify({ status: intent.status, reason: intent.reason, note }),
         });
   if (!res.ok) throw await readError(res, "The action was not saved.");
   const data = (await res.json()) as { item: VectorItem };

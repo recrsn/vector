@@ -57,6 +57,8 @@ export interface AlertTimelineEntriesTable {
   metadata_json: Generated<string>;
   changes_json: Generated<string>;
   note: string | null;
+  /** Why a person or agent closed the alert, such as false_alarm. */
+  reason: string | null;
   /** Plain repeat reports folded into this entry. */
   repeats: Generated<number>;
   created_at: string;
@@ -79,6 +81,8 @@ export interface ResolutionsTable {
   option_ids_json: Generated<string>;
   answer: string | null;
   note: string | null;
+  /** Why a person or agent closed an alert, such as false_alarm. */
+  reason: string | null;
   resolved_via: "ui" | "mcp";
   metadata_json: string;
   created_at: string;

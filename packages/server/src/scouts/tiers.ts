@@ -46,6 +46,7 @@ const WAKES: Record<Exclude<ScoutTriggerKind, "interval">, string> = {
   webhook: "A webhook woke it.",
   escalation: "A checker run escalated.",
   scheduled: "A watch's wake is due.",
+  feedback: "One of its alerts was closed as a false alarm.",
 };
 
 /**
@@ -102,7 +103,7 @@ export function statusChanges(before: WatchMemory, after: WatchMemory): string[]
  * When a busy scout gets a second trigger, the one that ranks higher waits
  * for the next run. An escalation must not give way to a routine interval.
  */
-const TRIGGER_RANK: Record<ScoutTriggerKind, number> = { interval: 0, event: 1, webhook: 1, manual: 1, scheduled: 1, escalation: 2 };
+const TRIGGER_RANK: Record<ScoutTriggerKind, number> = { interval: 0, event: 1, webhook: 1, manual: 1, scheduled: 1, feedback: 1, escalation: 2 };
 
 export function outranks(next: ScoutRunTrigger, held: ScoutRunTrigger | undefined): boolean {
   return !held || TRIGGER_RANK[next.kind] >= TRIGGER_RANK[held.kind];

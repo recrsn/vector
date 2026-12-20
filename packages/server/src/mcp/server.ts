@@ -327,7 +327,7 @@ const TOOL_DEFINITIONS = [
     name: "update_item",
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     description:
-      "Update an item's status (e.g. resolve/acknowledge an alert, withdraw an obsolete decision, archive an update), summary, bodyMd, links, or metadata. Alert changes add a timeline entry.",
+      "Update an item's status (e.g. resolve/acknowledge an alert, withdraw an obsolete decision, archive an update), summary, bodyMd, links, or metadata. Alert changes add a timeline entry. To close an alert that was wrong, set status \"resolved\" and reason \"false_alarm\", with a note that says why: the scout that raised it learns from it.",
     _meta: { ui: { resourceUri: MCP_UI_RESOURCES.item } },
     inputSchema: {
       type: "object",
@@ -347,6 +347,11 @@ const TOOL_DEFINITIONS = [
         },
         metadata: { type: "object", additionalProperties: true },
         note: { type: "string" },
+        reason: {
+          type: "string",
+          enum: ["false_alarm"],
+          description: 'Alerts only, with status "resolved": why it is closed. false_alarm: the alert was wrong.',
+        },
       },
     },
   },
@@ -443,6 +448,11 @@ const EVENT_CATALOG = [
         metadata: { type: "object" },
         note: { type: ["string", "null"], description: "Set when a person or agent changed the status" },
         resolvedVia: { type: "string", enum: ["ui", "mcp"] },
+        reason: {
+          type: ["string", "null"],
+          enum: ["false_alarm", null],
+          description: "Set when a person or agent changed the status: false_alarm when they closed the alert as wrong",
+        },
         updatedAt: { type: "string" },
       },
     },

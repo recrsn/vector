@@ -686,7 +686,7 @@ export class WatchStore {
   }
 
   /** What a run starts with, except its open alerts, which live in the item store. */
-  async runMemory(scoutId: string): Promise<Omit<ScoutRunMemory, "alerts">> {
+  async runMemory(scoutId: string): Promise<Omit<ScoutRunMemory, "alerts" | "closedAlerts">> {
     const [watches, standing, memories, events] = await Promise.all([
       this.listWatches(scoutId, { open: true }),
       this.standingSignals(scoutId),

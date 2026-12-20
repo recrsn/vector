@@ -46,7 +46,9 @@ export function ScoutRunRoute() {
           ? "by a check that escalated"
           : run.trigger.kind === "scheduled"
             ? "by a watch's wake"
-            : `by ${run.trigger.kind}`
+            : run.trigger.kind === "feedback"
+              ? "by an alert closed as a false alarm"
+              : `by ${run.trigger.kind}`
     }`,
     run.tier && run.model ? `${run.tier === "checker" ? "Checker" : "Analyst"} on ${run.model}` : null,
     run.startedAt ? when(run.startedAt) : `Queued ${when(run.queuedAt)}`,

@@ -1,5 +1,6 @@
 import type {
   AlertChange,
+  AlertCloseReason,
   AlertStatus,
   AlertTimelineEntry,
   DecisionOption,
@@ -16,6 +17,7 @@ import type {
   RecordDecisionInput,
   RecordUpdateInput,
   Resolution,
+  ScoutClosedAlert,
   ResolvedVia,
   ResolveDecisionInput,
   Severity,
@@ -55,6 +57,8 @@ export interface StoreChangeEvent {
   mcpEvent?: McpEventRecord;
   /** A resolved alert started firing again. */
   reopened?: boolean;
+  /** Why a person or agent closed the alert, such as false_alarm. */
+  reason?: AlertCloseReason;
 }
 
 export type StoreListener = (event: StoreChangeEvent) => void;
@@ -153,6 +157,7 @@ function mapTimelineEntry(row: AlertTimelineRow): AlertTimelineEntry {
     metadata: safeParseJson<Metadata>(row.metadata_json, {}),
     changes: safeParseJson<AlertChange[]>(row.changes_json, []),
     note: row.note,
+    reason: (row.reason as AlertCloseReason | null) ?? null,
     repeats: row.repeats,
     createdAt: row.created_at,
     lastAt: row.last_at,
@@ -174,6 +179,7 @@ function mapResolution(row: ResolutionRow): Resolution {
     optionIds: safeParseJson<string[]>(row.option_ids_json, []),
     answer: row.answer,
     note: row.note,
+    reason: (row.reason as AlertCloseReason | null) ?? null,
     resolvedVia: row.resolved_via,
     metadata: safeParseJson<Metadata>(row.metadata_json, {}),
     createdAt: row.created_at,
@@ -353,6 +359,7 @@ export class VectorStore {
       previousStatus: AlertStatus | null;
       changes: AlertChange[];
       note: string | null;
+      reason?: AlertCloseReason | null;
       at: string;
     },
   ): Promise<void> {
@@ -395,6 +402,7 @@ export class VectorStore {
         metadata_json: row.metadata_json,
         changes_json: JSON.stringify(entry.changes),
         note: entry.note,
+        reason: entry.reason ?? null,
         created_at: entry.at,
         last_at: entry.at,
       })
@@ -913,6 +921,9 @@ export class VectorStore {
       throw new VectorError(`Item not found: ${input.itemId}`, "NOT_FOUND", 404);
     }
     if (found.kind === "alert") return this.updateAlert(input, resolvedVia);
+    if (input.reason) {
+      throw new VectorError("Only an alert takes a reason.", "INVALID_REASON", 400);
+    }
 
     const table = found.kind === "decision" ? "decisions" : "updates";
     const existing = await this.db
@@ -1002,6 +1013,15 @@ export class VectorStore {
       );
     }
 
+    const reason = input.reason ?? null;
+    if (reason && (nextStatus !== "resolved" || previous === "resolved")) {
+      throw new VectorError(
+        'A reason goes only with closing an alert that is not resolved yet: set status "resolved".',
+        "INVALID_REASON",
+        400,
+      );
+    }
+
     const ts = nowIso();
     const note = input.note?.trim() || null;
     const summary = input.summary ?? existing.summary;
@@ -1046,6 +1066,7 @@ export class VectorStore {
           item_id: existing.id,
           action: nextStatus,
           note,
+          reason,
           resolved_via: resolvedVia,
           metadata_json: "{}",
           created_at: ts,
@@ -1060,6 +1081,7 @@ export class VectorStore {
       previousStatus: previous,
       changes,
       note,
+      reason,
       at: ts,
     });
 
@@ -1070,10 +1092,11 @@ export class VectorStore {
         ...alertEventPayload(item, previous, item.severity, ts),
         note,
         resolvedVia,
+        reason,
       });
     }
 
-    this.emit({ type: "item.updated", item, mcpEvent, reopened });
+    this.emit({ type: "item.updated", item, mcpEvent, reopened, ...(reason ? { reason } : {}) });
     return { item, mcpEvent };
   }
 
@@ -1125,6 +1148,56 @@ export class VectorStore {
       latestResolution: resolutions[0] ?? null,
       ...(timelineRows ? { timeline: timelineRows.map(mapTimelineEntry) } : {}),
     };
+  }
+
+  /**
+   * The latest alerts from one source that a person or agent resolved or
+   * silenced, newest first, one entry per alert. An alert that fired again
+   * since stays in the list, with its current status.
+   */
+  async closedAlerts(source: string, limit = 10): Promise<ScoutClosedAlert[]> {
+    const rows = await this.db
+      .selectFrom("alert_timeline_entries as e")
+      .innerJoin("alerts as a", "a.id", "e.alert_id")
+      .select([
+        "a.id as itemId",
+        "a.dedupe_key as dedupeKey",
+        "a.title as title",
+        "a.severity as severity",
+        "a.status as status",
+        "e.status as closedAs",
+        "e.actor as closedBy",
+        "e.reason as reason",
+        "e.note as note",
+        "e.created_at as closedAt",
+      ])
+      .where("a.source", "=", source)
+      .where("e.kind", "=", "status")
+      .where("e.actor", "in", ["ui", "mcp"])
+      .where("e.status", "in", ["resolved", "silenced"])
+      .orderBy("e.seq", "desc")
+      .limit(limit * 5)
+      .execute();
+    const seen = new Set<string>();
+    const closed: ScoutClosedAlert[] = [];
+    for (const r of rows) {
+      if (seen.has(r.itemId)) continue;
+      seen.add(r.itemId);
+      closed.push({
+        itemId: r.itemId,
+        dedupeKey: r.dedupeKey,
+        title: r.title,
+        severity: r.severity,
+        status: r.status as AlertStatus,
+        closedAs: r.closedAs as "resolved" | "silenced",
+        closedBy: r.closedBy as ResolvedVia,
+        reason: (r.reason as AlertCloseReason | null) ?? null,
+        note: r.note,
+        closedAt: r.closedAt,
+      });
+      if (closed.length === limit) break;
+    }
+    return closed;
   }
 
   async listItems(input: Partial<ListItemsInput> = {}): Promise<VectorItem[]> {
@@ -1181,6 +1254,7 @@ export class VectorStore {
         "resolutions.option_ids_json",
         "resolutions.answer",
         "resolutions.note",
+        "resolutions.reason",
         "resolutions.resolved_via",
         "resolutions.metadata_json",
         "resolutions.created_at",
@@ -1201,6 +1275,7 @@ export class VectorStore {
       optionIds: safeParseJson<string[]>(row.option_ids_json, []),
       answer: row.answer,
       note: row.note,
+      reason: (row.reason as AlertCloseReason | null) ?? null,
       resolvedVia: row.resolved_via,
       metadata: safeParseJson<Metadata>(row.metadata_json, {}),
       createdAt: row.created_at,

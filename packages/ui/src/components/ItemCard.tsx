@@ -299,7 +299,9 @@ function Outcome({ item, latest }: { item: VectorItem; latest: ItemDetail["lates
   const answered = item.status === "answered" && latest;
   const label = answered
     ? describeAnswer(choiceLabels(item, latest.optionIds), latest.answer)
-    : outcomeLabel(item.status);
+    : item.status === "resolved" && latest?.reason === "false_alarm"
+      ? "Closed as a false alarm"
+      : outcomeLabel(item.status);
   return (
     <div className="mt-4 space-y-2">
       <p className="text-foreground">

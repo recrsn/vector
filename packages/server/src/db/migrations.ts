@@ -515,6 +515,17 @@ const migration013SignalRecipes: Migration = {
   },
 };
 
+const migration014AlertCloseReason: Migration = {
+  async up(db: Kysely<unknown>) {
+    await sql`ALTER TABLE alert_timeline_entries ADD COLUMN reason TEXT`.execute(db);
+    await sql`ALTER TABLE resolutions ADD COLUMN reason TEXT`.execute(db);
+  },
+  async down(db: Kysely<unknown>) {
+    await sql`ALTER TABLE resolutions DROP COLUMN reason`.execute(db);
+    await sql`ALTER TABLE alert_timeline_entries DROP COLUMN reason`.execute(db);
+  },
+};
+
 const migration011SignalNumbers: Migration = {
   async up(db: Kysely<unknown>) {
     const run = (q: string) => sql.raw(q).execute(db);
@@ -646,6 +657,7 @@ export const vectorMigrationProvider: MigrationProvider = {
       "011_signal_numbers": migration011SignalNumbers,
       "012_scout_events": migration012ScoutEvents,
       "013_signal_recipes": migration013SignalRecipes,
+      "014_alert_close_reason": migration014AlertCloseReason,
     };
   },
 };

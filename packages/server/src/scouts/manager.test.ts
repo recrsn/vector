@@ -167,6 +167,42 @@ describe("scouts", () => {
     expect(calls[0]!.run.trigger).toMatchObject({ kind: "event", detail: { change: "created", title: "API down" } });
   });
 
+  test("a false-alarm close starts a feedback run for the scout that raised it, and the run sees the closure", async () => {
+    const scout = await scouts.createScout(input({ enabled: true }));
+    const off = await scouts.createScout(input({ name: "quiet", title: "Quiet" }));
+    behavior = async ({ host, run }) => {
+      if (run.trigger.kind === "manual") {
+        await host.recordAlert({ title: "Worker errors high", summary: "s", dedupeKey: "worker-errors", severity: "P2" });
+      }
+      return DONE;
+    };
+    await manager.dispatch(scout.id, { kind: "manual", detail: {} });
+    await manager.dispatch(off.id, { kind: "manual", detail: {} });
+    await manager.idle();
+    const mine = (await store.getItem({ dedupeKey: "scout:watch:worker-errors" }))!;
+    const theirs = (await store.getItem({ dedupeKey: "scout:quiet:worker-errors" }))!;
+
+    // A plain resolve teaches nothing at once; a false alarm wakes the scout, unless it is off.
+    await store.updateItem({ itemId: mine.id, status: "acknowledged" }, "ui");
+    await store.updateItem({ itemId: mine.id, status: "resolved", reason: "false_alarm", note: "Deploy retries." }, "ui");
+    await store.updateItem({ itemId: theirs.id, status: "resolved", reason: "false_alarm" }, "mcp");
+    await new Promise((r) => setTimeout(r, 20));
+    await manager.idle();
+
+    expect(calls).toHaveLength(3);
+    const feedback = calls[2]!;
+    expect(feedback.scout.id).toBe(scout.id);
+    expect(feedback.tier).toBe("analyst");
+    expect(feedback.run.trigger).toEqual({
+      kind: "feedback",
+      detail: { itemId: mine.id, dedupeKey: "worker-errors", title: "Worker errors high", reason: "false_alarm", closedBy: "person", note: "Deploy retries." },
+    });
+    expect(feedback.memory.alerts).toHaveLength(0);
+    expect(feedback.memory.closedAlerts).toEqual([
+      expect.objectContaining({ dedupeKey: "worker-errors", status: "resolved", closedAs: "resolved", closedBy: "ui", reason: "false_alarm", note: "Deploy retries." }),
+    ]);
+  });
+
   test("interval triggers run when due and schedule the next run", async () => {
     const scout = await scouts.createScout(input({ enabled: true, triggers: [{ kind: "interval", everyMinutes: 5 }] }));
     await manager.afterConfigChange(scout.id);

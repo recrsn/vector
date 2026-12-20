@@ -17,7 +17,7 @@ import { PageHeader } from "../components/PageHeader.tsx";
 function describeAction(entry: LedgerEntry): string {
   if (entry.action === "answered") return describeAnswer(entry.choices, entry.answer);
   if (entry.action === "held") return "Put on hold";
-  if (entry.action === "resolved") return "Marked resolved";
+  if (entry.action === "resolved") return entry.reason === "false_alarm" ? "Closed as a false alarm" : "Marked resolved";
   return humanize(entry.action);
 }
 

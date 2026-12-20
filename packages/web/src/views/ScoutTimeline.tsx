@@ -45,7 +45,9 @@ function headline(e: ScoutTimelineEvent, scoutName: string): { icon: ReactNode; 
                   ? ", escalated by a check"
                   : r.trigger.kind === "scheduled"
                     ? ", woken for a watch"
-                    : `, ${r.trigger.kind}`}
+                    : r.trigger.kind === "feedback"
+                      ? ", to learn from a false alarm"
+                      : `, ${r.trigger.kind}`}
             </span>
             {facts.length > 0 && <span className="text-muted-foreground">, {facts.join(", ")}</span>}
           </span>

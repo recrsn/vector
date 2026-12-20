@@ -43,6 +43,7 @@ function headline(e: AlertTimelineEntry): string {
   if (e.status === "firing") {
     return `${e.previousStatus === "silenced" ? "Unsilenced" : "Reopened"} ${who(e.actor)}`;
   }
+  if (e.reason === "false_alarm") return `Closed as a false alarm ${who(e.actor)}`;
   return `${STATUS_WORD[e.status]} ${who(e.actor)}`;
 }
 

@@ -127,7 +127,7 @@ describe("runScout", () => {
       run,
       previousRun: null,
       tier: "analyst",
-      memory: { watches: [], standing: [], memories: [], alerts: [], events: [] },
+      memory: { watches: [], standing: [], memories: [], alerts: [], closedAlerts: [], events: [] },
       host: fakeHost(log),
       query,
       claudePath: "/bin/claude",
@@ -157,7 +157,7 @@ describe("runScout", () => {
       run,
       previousRun: null,
       tier: "analyst",
-      memory: { watches: [], standing: [], memories: [], alerts: [], events: [] },
+      memory: { watches: [], standing: [], memories: [], alerts: [], closedAlerts: [], events: [] },
       host: fakeHost([]),
       query: fakeQuery(
         [{ type: "result", subtype: "error_max_turns", is_error: true, num_turns: 10, total_cost_usd: 1, errors: [] }],
@@ -180,7 +180,7 @@ describe("runScout", () => {
       run,
       previousRun: null,
       tier: "analyst",
-      memory: { watches: [], standing: [], memories: [], alerts: [], events: [] },
+      memory: { watches: [], standing: [], memories: [], alerts: [], closedAlerts: [], events: [] },
       host: fakeHost([]),
       query,
       claudePath: "/bin/claude",
@@ -197,7 +197,7 @@ describe("runScout", () => {
       run: { ...run, trigger: { kind: "interval", detail: {} } },
       previousRun: null,
       tier: "checker",
-      memory: { watches: [], standing: [], memories: [], alerts: [], events: [] },
+      memory: { watches: [], standing: [], memories: [], alerts: [], closedAlerts: [], events: [] },
       host: fakeHost([]),
       query: fakeQuery([{ type: "result", subtype: "success", is_error: false, num_turns: 2, total_cost_usd: 0.01, result: "ok" }], seen),
       claudePath: "/bin/claude",
@@ -218,7 +218,7 @@ describe("runScout", () => {
       run,
       previousRun: null,
       tier: "checker",
-      memory: { watches: [], standing: [], memories: [], alerts: [], events: [] },
+      memory: { watches: [], standing: [], memories: [], alerts: [], closedAlerts: [], events: [] },
       host: fakeHost([]),
       query: fakeQuery([], {}),
       claudePath: "/bin/claude",
@@ -258,6 +258,32 @@ describe("scoutRunPrompt", () => {
     alerts: [
       { itemId: "alr_1", dedupeKey: "red-eu", title: "EU p95 high", summary: "", severity: "P2", status: "firing", updatedAt: "2026-12-19T15:00:00.000Z" },
     ],
+    closedAlerts: [
+      {
+        itemId: "alr_2",
+        dedupeKey: "worker-errors-us",
+        title: "Email worker US error logs above their limit",
+        severity: "P2",
+        status: "firing",
+        closedAs: "resolved",
+        closedBy: "ui",
+        reason: "false_alarm",
+        note: "Retries during the deploy.\nNormal.",
+        closedAt: "2026-12-19T13:10:00.000Z",
+      },
+      {
+        itemId: "alr_3",
+        dedupeKey: null,
+        title: "EU deploy stuck",
+        severity: "P1",
+        status: "silenced",
+        closedAs: "silenced",
+        closedBy: "mcp",
+        reason: null,
+        note: null,
+        closedAt: "2026-12-19T15:00:00.000Z",
+      },
+    ],
     events: [
       { id: "evt_1", scoutId: "s", runId: "run_0", kind: "fix", title: "Fixed eu-red.sh window", bodyMd: "", createdAt: "2026-12-19T14:00:00.000Z" },
     ],
@@ -277,13 +303,25 @@ describe("scoutRunPrompt", () => {
     expect(scoutSystemPrompt(scout)).toContain("## Correcting yourself");
   });
 
+  test("lists the alerts people closed for the analyst only, and says how to learn from a false alarm", () => {
+    const text = scoutRunPrompt(scout, run, null, memory, now);
+    expect(text).toContain(
+      '- `worker-errors-us` Email worker US error logs above their limit: closed as **false alarm** by a person 2 h ago. It is firing again now. Note: "Retries during the deploy. Normal."',
+    );
+    expect(text).toContain("- `alr_3` EU deploy stuck: closed as silenced by an agent 10 min ago. No note.");
+    expect(checkerRunPrompt(run, memory, now)).not.toContain("worker-errors-us");
+    expect(scoutSystemPrompt(scout)).toContain("## Learning from closed alerts");
+    const feedback = { ...run, trigger: { kind: "feedback" as const, detail: { itemId: "alr_2", reason: "false_alarm" } } };
+    expect(scoutRunPrompt(scout, feedback, null, memory, now)).toContain("closed one of your alerts as a false alarm");
+  });
+
   test("puts the requests on the trigger first, and keeps the rest of the job", () => {
     const asked = { ...run, trigger: { kind: "manual" as const, detail: { reason: "re-check pr:o/r#812 now", alsoAsked: ["is EU done?"] } } };
-    const text = scoutRunPrompt(scout, asked, null, { watches: [], standing: [], memories: [], alerts: [], events: [] });
+    const text = scoutRunPrompt(scout, asked, null, { watches: [], standing: [], memories: [], alerts: [], closedAlerts: [], events: [] });
     expect(text).toContain("Someone asked for this run");
     expect(text).toContain("- re-check pr:o/r#812 now\n- is EU done?");
     expect(text).toContain("including due wakes");
-    expect(scoutRunPrompt(scout, run, null, { watches: [], standing: [], memories: [], alerts: [], events: [] })).not.toContain("Someone asked");
+    expect(scoutRunPrompt(scout, run, null, { watches: [], standing: [], memories: [], alerts: [], closedAlerts: [], events: [] })).not.toContain("Someone asked");
   });
 });
 

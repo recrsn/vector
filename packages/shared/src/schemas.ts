@@ -142,6 +142,10 @@ export const ResolveDecisionInputSchema = z.object({
 });
 export type ResolveDecisionInput = z.infer<typeof ResolveDecisionInputSchema>;
 
+/** Why a person or agent closed an alert. false_alarm: the alert was wrong; its scout learns from it. */
+export const AlertCloseReasonSchema = z.enum(["false_alarm"]);
+export type AlertCloseReason = z.infer<typeof AlertCloseReasonSchema>;
+
 export const UpdateItemInputSchema = z.object({
   itemId: z.string().min(1),
   status: ItemStatusSchema.optional(),
@@ -150,6 +154,8 @@ export const UpdateItemInputSchema = z.object({
   links: z.array(ItemLinkSchema).max(24).optional(),
   metadata: MetadataSchema.optional(),
   note: z.string().max(2000).optional(),
+  /** Alerts only, with status "resolved". */
+  reason: AlertCloseReasonSchema.optional(),
 });
 export type UpdateItemInput = z.infer<typeof UpdateItemInputSchema>;
 
@@ -208,6 +214,8 @@ export interface Resolution {
   /** The person's own answer in free text. */
   answer: string | null;
   note: string | null;
+  /** Why a person or agent closed an alert. Alerts only. */
+  reason: AlertCloseReason | null;
   resolvedVia: ResolvedVia;
   metadata: Metadata;
   createdAt: string;
@@ -251,6 +259,8 @@ export interface AlertTimelineEntry {
   metadata: Metadata;
   changes: AlertChange[];
   note: string | null;
+  /** Why a person or agent closed the alert. Status entries only. */
+  reason: AlertCloseReason | null;
   /**
    * Reports folded into this entry. A report that brings no new title,
    * summary, details, severity, links or status folds into the entry before

@@ -35,7 +35,8 @@ export const ScoutTriggerSchema = z.discriminatedUnion("kind", [
 ]);
 export type ScoutTrigger = z.infer<typeof ScoutTriggerSchema>;
 /** What started a run: a configured trigger, a person, a checker run that escalated, or a watch's wake. */
-export type ScoutTriggerKind = ScoutTrigger["kind"] | "manual" | "escalation" | "scheduled";
+/** feedback: a person or agent closed one of the scout's alerts as a false alarm. */
+export type ScoutTriggerKind = ScoutTrigger["kind"] | "manual" | "escalation" | "scheduled" | "feedback";
 
 /**
  * A checker run follows saved signal recipes on the cheap checker model and

@@ -5,6 +5,7 @@ import {
   SIGNAL_NAME_RULE,
   triggerAsks,
   type Scout,
+  type ScoutClosedAlert,
   type ScoutEvent,
   type ScoutOpenAlert,
   type ScoutRun,
@@ -83,6 +84,13 @@ ${webhooks}
 - Do not report the same finding twice. Check your open alerts, events and notebook first.
 - If nothing changed, report nothing. Say so in your final message.
 
+## Learning from closed alerts
+The prompt lists your alerts that a person or an agent closed lately, with the reason and note.
+- **False alarm**: the alert was wrong. Find why from the note and the alert: a wrong recipe or expect, a pattern that is normal, or a breachAfter too short for a brief spike. Fix the cause in this run: change the recipe, expect or breachAfter with add_signal, and keep the lesson with remember, under a key such as \`false-alarm:<alert key>\`. A looser limit or a dropped check still needs record_decision, unless the note says to do it. Log the fix with log_event, kind fix. Do not report that alert again for the same cause; report it only with new evidence, and say in bodyMd what is new.
+- **Resolved** with no reason: the person thinks the problem is gone or handled. If it still shows, report it again with the latest evidence; that reopens it.
+- **Silenced**: the person does not want to hear about it now. Keep it out of notifications, and do not open a new alert for the same problem.
+- A memory or a fix already covers each closure that you learned from in an earlier run. Do nothing more for it.
+
 ## Finishing
 End with a short final message: what you checked, what you found, what you reported. It becomes the run summary.
 
@@ -133,6 +141,14 @@ function numberLine(s: ScoutSignal): string | null {
 
 function alertLine(a: ScoutOpenAlert, now: Date): string {
   return `- **${a.severity} ${a.status}** \`${a.dedupeKey ?? a.itemId}\`: ${a.title}. Updated ${ago(a.updatedAt, now)}.`;
+}
+
+function closedAlertLine(a: ScoutClosedAlert, now: Date): string {
+  const how = a.reason === "false_alarm" ? "**false alarm**" : a.closedAs;
+  const by = a.closedBy === "ui" ? "a person" : "an agent";
+  const since = a.status === a.closedAs ? "" : ` It is ${a.status} again now.`;
+  const note = a.note ? ` Note: "${a.note.replaceAll("\n", " ").slice(0, 400)}${a.note.length > 400 ? " …" : ""}"` : " No note.";
+  return `- \`${a.dedupeKey ?? a.itemId}\` ${a.title}: closed as ${how} by ${by} ${ago(a.closedAt, now)}.${since}${note}`;
 }
 
 function eventLine(e: ScoutEvent, now: Date): string {
@@ -205,7 +221,9 @@ export function scoutRunPrompt(
       ? "\nA checker run escalated to you for the reasons below. Its results are saved on the signals in this prompt: use them, and check a signal again only if you need more data.\n"
       : run.trigger.kind === "scheduled"
         ? "\nVector woke you because a wake is due on the watches below. Handle each one (step 4), then do the rest of your job.\n"
-        : "";
+        : run.trigger.kind === "feedback"
+          ? "\nA person or agent closed one of your alerts as a false alarm (details below). Learn from it now, as \"Learning from closed alerts\" says. Then handle any wake marked due and any request below, and end the run: the next run does the routine checks.\n"
+          : "";
   const asks = triggerAsks(run.trigger);
   const asked = asks.length
     ? `\nSomeone asked for this run. Do what they asked first, save what you check, and answer each request in your final message. Then do the rest of your job, including due wakes:\n${asks.map((a) => `- ${a}`).join("\n")}\n`
@@ -233,6 +251,9 @@ ${JSON.stringify(scout.state, null, 2)}
 \`\`\`
 
 ${memoryPrompt(memory, now)}
+
+## Your alerts that people closed
+${memory.closedAlerts.length ? memory.closedAlerts.map((a) => closedAlertLine(a, now)).join("\n") : "(none lately)"}
 
 Do your job now.`;
 }

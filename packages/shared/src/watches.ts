@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { AlertCloseReason, AlertStatus, ResolvedVia } from "./schemas.ts";
 
 /**
  * Watches, signals and memories: what a scout tracks beyond its standing job.
@@ -215,6 +216,21 @@ export interface ScoutOpenAlert {
   updatedAt: string;
 }
 
+/** One of the scout's alerts that a person or agent closed, so the scout can learn from it. */
+export interface ScoutClosedAlert {
+  itemId: string;
+  dedupeKey: string | null;
+  title: string;
+  severity: string;
+  /** The alert's status now: firing again, or still closed. */
+  status: AlertStatus;
+  closedAs: "resolved" | "silenced";
+  closedBy: ResolvedVia;
+  reason: AlertCloseReason | null;
+  note: string | null;
+  closedAt: string;
+}
+
 export const ScoutCloseWatchInputSchema = z.object({
   watch: z.string().min(1).describe("Watch id or key."),
   verdict: ScoutWatchVerdictSchema,
@@ -323,6 +339,8 @@ export interface ScoutRunMemory {
   memories: ScoutMemory[];
   /** The scout's firing and acknowledged alerts. */
   alerts: ScoutOpenAlert[];
+  /** The scout's alerts that people or agents closed lately, newest first. */
+  closedAlerts: ScoutClosedAlert[];
   /** The scout's latest events, newest first. */
   events: ScoutEvent[];
 }
