@@ -146,7 +146,7 @@ function alertLine(a: ScoutOpenAlert, now: Date): string {
 function closedAlertLine(a: ScoutClosedAlert, now: Date): string {
   const how = a.reason === "false_alarm" ? "**false alarm**" : a.closedAs;
   const by = a.closedBy === "ui" ? "a person" : "an agent";
-  const since = a.status === a.closedAs ? "" : ` It is ${a.status} again now.`;
+  const since = a.status === "firing" || a.status === "acknowledged" ? ` You reported it again since: it is ${a.status} now.` : "";
   const note = a.note ? ` Note: "${a.note.replaceAll("\n", " ").slice(0, 400)}${a.note.length > 400 ? " …" : ""}"` : " No note.";
   return `- \`${a.dedupeKey ?? a.itemId}\` ${a.title}: closed as ${how} by ${by} ${ago(a.closedAt, now)}.${since}${note}`;
 }

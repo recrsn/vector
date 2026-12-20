@@ -337,6 +337,9 @@ describe("VectorStore (Kysely + bun:sqlite)", () => {
       ["scout:prod:a", "firing", "resolved", "ui", "false_alarm"],
     ]);
     expect(await store.closedAlerts("scout:prod", 1)).toHaveLength(1);
+    // A person who reopens a closed alert takes back the closure.
+    await store.updateItem({ itemId: b.id, status: "firing" }, "ui");
+    expect((await store.closedAlerts("scout:prod")).map((c) => c.dedupeKey)).toEqual(["scout:prod:a"]);
 
     // A reason goes only with closing an alert.
     await expect(store.updateItem({ itemId: b.id, status: "acknowledged", reason: "false_alarm" }, "ui")).rejects.toBeInstanceOf(VectorError);

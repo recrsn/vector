@@ -306,7 +306,7 @@ describe("scoutRunPrompt", () => {
   test("lists the alerts people closed for the analyst only, and says how to learn from a false alarm", () => {
     const text = scoutRunPrompt(scout, run, null, memory, now);
     expect(text).toContain(
-      '- `worker-errors-us` Email worker US error logs above their limit: closed as **false alarm** by a person 2 h ago. It is firing again now. Note: "Retries during the deploy. Normal."',
+      '- `worker-errors-us` Email worker US error logs above their limit: closed as **false alarm** by a person 2 h ago. You reported it again since: it is firing now. Note: "Retries during the deploy. Normal."',
     );
     expect(text).toContain("- `alr_3` EU deploy stuck: closed as silenced by an agent 10 min ago. No note.");
     expect(checkerRunPrompt(run, memory, now)).not.toContain("worker-errors-us");

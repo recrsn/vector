@@ -1153,7 +1153,8 @@ export class VectorStore {
   /**
    * The latest alerts from one source that a person or agent resolved or
    * silenced, newest first, one entry per alert. An alert that fired again
-   * since stays in the list, with its current status.
+   * since stays in the list, with its current status; one that a person or
+   * agent reopened or acknowledged since does not.
    */
   async closedAlerts(source: string, limit = 10): Promise<ScoutClosedAlert[]> {
     const rows = await this.db
@@ -1174,15 +1175,17 @@ export class VectorStore {
       .where("a.source", "=", source)
       .where("e.kind", "=", "status")
       .where("e.actor", "in", ["ui", "mcp"])
-      .where("e.status", "in", ["resolved", "silenced"])
       .orderBy("e.seq", "desc")
       .limit(limit * 5)
       .execute();
     const seen = new Set<string>();
     const closed: ScoutClosedAlert[] = [];
+    // The latest status a person or agent set decides: a reopen or an
+    // acknowledge after the close takes the alert off the list.
     for (const r of rows) {
       if (seen.has(r.itemId)) continue;
       seen.add(r.itemId);
+      if (r.closedAs !== "resolved" && r.closedAs !== "silenced") continue;
       closed.push({
         itemId: r.itemId,
         dedupeKey: r.dedupeKey,

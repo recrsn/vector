@@ -291,6 +291,9 @@ export class SetupManager {
                 severity: e.entry.severity,
                 state: e.entry.state,
                 status: e.entry.status,
+                by: e.entry.actor,
+                reason: e.entry.reason,
+                note: e.entry.note,
                 repeats: e.entry.repeats,
               };
             case "event":

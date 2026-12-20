@@ -68,8 +68,10 @@ function headline(e: ScoutTimelineEvent, scoutName: string): { icon: ReactNode; 
       const { entry, item } = e;
       const resolved = entry.state === "resolved" || entry.status === "resolved";
       const verb =
-        entry.kind === "status"
-          ? `Alert ${entry.status}`
+        entry.reason === "false_alarm"
+          ? "Alert closed as a false alarm"
+          : entry.kind === "status"
+            ? `Alert ${entry.status}`
           : resolved
             ? "Alert resolved"
             : entry.previousStatus === "firing"
@@ -90,6 +92,7 @@ function headline(e: ScoutTimelineEvent, scoutName: string): { icon: ReactNode; 
           <div className="grid gap-2">
             <p className="text-sm">{entry.summary ?? item.summary}</p>
             {entry.bodyMd && <Markdown source={entry.bodyMd} className="text-sm" />}
+            {entry.note && <p className="border-l-2 border-border pl-3 text-sm whitespace-pre-wrap">{entry.note}</p>}
             <Link to={`/items/${item.id}`} className="w-fit text-sm text-primary underline-offset-2 hover:underline">
               Open the alert
             </Link>
