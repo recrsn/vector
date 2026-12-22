@@ -1346,8 +1346,13 @@ export class VectorMcpServer {
           this.store.listItems(ListItemsInputSchema.parse({ kind: "alert", status: "acknowledged", limit: 200 })),
         ]);
         const items = lists.flat();
+        // A short text form: the full items go to the view as structured content.
+        const lines = items.map((i) => `- [${i.severity}] ${i.kind} ${i.id} (${i.status}): ${i.title}`);
+        const text = items.length
+          ? `${items.length} item${items.length === 1 ? "" : "s"} in the inbox. Call get_item for details.\n${lines.join("\n")}`
+          : "The inbox is empty.";
         return {
-          content: [{ type: "text", text: JSON.stringify({ items }, null, 2) }],
+          content: [{ type: "text", text }],
           structuredContent: { items, view: "inbox" },
           _meta: { ui: { resourceUri: MCP_UI_RESOURCES.list } },
         };

@@ -141,10 +141,10 @@ export function FullInbox({ app, onExit }: { app: App; onExit: (() => void) | nu
     }
   }, [app]);
 
-  // Load now, on a timer, and each time the frame shows again.
+  // Load now, on a timer while the frame is visible, and each time it shows again.
   useEffect(() => {
     void reload();
-    const timer = setInterval(() => void reload(), POLL_MS);
+    const timer = setInterval(() => document.visibilityState === "visible" && void reload(), POLL_MS);
     const onShow = () => document.visibilityState === "visible" && void reload();
     document.addEventListener("visibilitychange", onShow);
     return () => {
@@ -212,11 +212,13 @@ export function FullInbox({ app, onExit }: { app: App; onExit: (() => void) | nu
       const next = await act(app, item, action.intent, note, (current) => setDetail(current as ItemDetail));
       setDetail(next as ItemDetail);
       const fresh = await reload();
-      // Move on to the next thing that needs the person.
+      // In the inbox list, move on to the next thing that needs the person.
+      // Elsewhere, stay on the item: the next inbox item is not on screen.
+      if (tab !== "inbox" || query.trim()) return;
       const after = (fresh?.queue ?? []).find((i) => i.id !== item.id && needsYou(i));
       setSelectedId(after ? after.id : narrow ? null : item.id);
     },
-    [app, reload, narrow],
+    [app, reload, narrow, tab, query],
   );
 
   // Keyboard: j and k move through the list, / goes to search.

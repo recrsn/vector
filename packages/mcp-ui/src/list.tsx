@@ -7,7 +7,7 @@ import { Button } from "@vector/ui/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@vector/ui/components/ui/collapsible";
 import { Item, ItemActions, ItemContent, ItemGroup, ItemSeparator, ItemTitle } from "@vector/ui/components/ui/item";
 import { Maximize2 } from "lucide-react";
-import { Fragment, StrictMode, useState } from "react";
+import { Fragment, StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { act, hasItems, structured, useVectorView } from "./host.ts";
 import { FullInbox } from "./Inbox.tsx";
@@ -28,7 +28,7 @@ function statusLine(total: number, waiting: number): string {
 }
 
 function ListView() {
-  const { state, app, setData, displayMode, modes, requestMode } = useVectorView<Data>({
+  const { state, app, setData, reload, displayMode, modes, requestMode } = useVectorView<Data>({
     name: "list",
     accept: hasItems,
     // Re-run the same tool so a reloaded chat shows the current state.
@@ -40,6 +40,17 @@ function ListView() {
   });
   const [openId, setOpenId] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
+
+  // The full inbox keeps its own lists. Back inline, re-read this list so it
+  // shows what the person did there, also when the host collapses the view.
+  const wasFull = useRef(false);
+  useEffect(() => {
+    if (displayMode === "fullscreen") wasFull.current = true;
+    else if (wasFull.current) {
+      wasFull.current = false;
+      void reload();
+    }
+  }, [displayMode, reload]);
 
   if (displayMode === "fullscreen" && app) {
     return <FullInbox app={app} onExit={modes.includes("inline") ? () => void requestMode("inline") : null} />;
