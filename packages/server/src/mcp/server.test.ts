@@ -99,12 +99,13 @@ describe("Vector Streamable HTTP MCP + Events + UI integration", () => {
       expect(viewOf(name)).toBe(MCP_UI_RESOURCES.item);
     }
     expect(viewOf("list_items")).toBe(MCP_UI_RESOURCES.list);
+    expect(viewOf("open_inbox")).toBe(MCP_UI_RESOURCES.list);
 
     const readOnly = tools
       .filter((t) => (t as { annotations?: { readOnlyHint?: boolean } }).annotations?.readOnlyHint)
       .map((t) => t.name)
       .sort();
-    expect(readOnly).toEqual(["get_item", "get_scout", "list_items", "list_scouts", "wait_for_decision"]);
+    expect(readOnly).toEqual(["get_item", "get_scout", "list_items", "list_scouts", "open_inbox", "wait_for_decision"]);
 
     const listed = await mcpCall("resources/list", {}, sessionId);
     const uris = ((listed.json.result?.resources ?? []) as Array<{ uri: string; mimeType: string }>)
@@ -148,6 +149,21 @@ describe("Vector Streamable HTTP MCP + Events + UI integration", () => {
     };
     expect(listResult.structuredContent?.items?.length).toBe(1);
     expect(listResult._meta?.ui?.resourceUri).toBe(MCP_UI_RESOURCES.list);
+
+    // The inbox holds what waits on the person: the firing alert, not the update.
+    await mcpCall(
+      "tools/call",
+      { name: "record_update", arguments: { title: "Deploy done", summary: "v2 is live", dedupeKey: "test:deploy" } },
+      sessionId,
+    );
+    const inbox = await mcpCall("tools/call", { name: "open_inbox", arguments: {} }, sessionId);
+    const inboxResult = inbox.json.result as {
+      structuredContent?: { items?: Array<{ id: string }>; view?: string };
+      _meta?: { ui?: { resourceUri?: string } };
+    };
+    expect(inboxResult.structuredContent?.view).toBe("inbox");
+    expect(inboxResult.structuredContent?.items?.map((i) => i.id)).toEqual([alertResult.structuredContent!.item!.id]);
+    expect(inboxResult._meta?.ui?.resourceUri).toBe(MCP_UI_RESOURCES.list);
   });
 
   it("track_signal adds a signal to a pending watch and repeats idempotently, ignoring key case", async () => {

@@ -1,5 +1,5 @@
 // Glue between the MCP Apps SDK (spec 2026-01-26) and Vector's views.
-import type { App, McpUiHostContext } from "@modelcontextprotocol/ext-apps";
+import type { App, McpUiDisplayMode, McpUiHostContext } from "@modelcontextprotocol/ext-apps";
 import { useApp, useHostStyles } from "@modelcontextprotocol/ext-apps/react";
 import type { VectorItem } from "@vector/shared";
 import type { ActionIntent } from "@vector/ui/lib/actions.ts";
@@ -55,6 +55,8 @@ interface ViewOptions<T> {
   accept: (payload: unknown) => payload is T;
   /** Fetch the current state from the server; the tool result may be old (a reloaded chat). */
   refresh: (app: App, data: T, toolArgs: Args) => Promise<T | null>;
+  /** Display modes the view can render. The host may offer fewer. */
+  displayModes?: McpUiDisplayMode[];
 }
 
 export interface View<T> {
@@ -63,16 +65,23 @@ export interface View<T> {
   setData: (data: T) => void;
   /** Re-read current state from the server. */
   reload: () => Promise<void>;
+  /** The mode the host shows the view in now. */
+  displayMode: McpUiDisplayMode;
+  /** Modes that both the host and the view support. */
+  modes: McpUiDisplayMode[];
+  /** Ask the host for a mode. The host answers with the mode it set. */
+  requestMode: (mode: McpUiDisplayMode) => Promise<void>;
 }
 
-export function useVectorView<T>({ name, accept, refresh }: ViewOptions<T>): View<T> {
+export function useVectorView<T>({ name, accept, refresh, displayModes = ["inline"] }: ViewOptions<T>): View<T> {
   const [state, setState] = useState<ViewState<T>>({ phase: "waiting" });
+  const [ctx, setCtx] = useState<McpUiHostContext | undefined>();
   const toolArgs = useRef<Args>({});
   const latest = useRef<T | null>(null);
 
   const { app } = useApp({
     appInfo: { name: `vector-${name}`, version: "0.1.0" },
-    capabilities: { availableDisplayModes: ["inline"] },
+    capabilities: { availableDisplayModes: displayModes },
     onAppCreated: (created) => {
       created.ontoolinput = (params) => {
         toolArgs.current = (params.arguments ?? {}) as Args;
@@ -92,12 +101,21 @@ export function useVectorView<T>({ name, accept, refresh }: ViewOptions<T>): Vie
         });
       };
       created.ontoolcancelled = () => setState({ phase: "cancelled" });
-      created.onhostcontextchanged = (ctx) => mapHostTokens(ctx);
+      // The App merges each change into its full context; read that, not the change.
+      created.onhostcontextchanged = () => {
+        const full = created.getHostContext();
+        mapHostTokens(full);
+        setCtx(full ? { ...full } : undefined);
+      };
     },
   });
 
   useHostStyles(app, app?.getHostContext());
-  useEffect(() => mapHostTokens(app?.getHostContext()), [app]);
+  useEffect(() => {
+    const full = app?.getHostContext();
+    mapHostTokens(full);
+    setCtx(full ? { ...full } : undefined);
+  }, [app]);
   useLinksThroughHost(app);
 
   const setData = (data: T) => {
@@ -111,7 +129,17 @@ export function useVectorView<T>({ name, accept, refresh }: ViewOptions<T>): Vie
     if (fresh) setData(fresh);
   };
 
-  return { state, app, setData, reload };
+  const displayMode = ctx?.displayMode ?? "inline";
+  const modes = displayModes.filter((m) => ctx?.availableDisplayModes?.includes(m));
+
+  const requestMode = async (mode: McpUiDisplayMode) => {
+    if (!app) return;
+    const result = await app.requestDisplayMode({ mode });
+    // Use the mode the host set; it can differ from the request.
+    setCtx((c) => ({ ...c, displayMode: result.mode }));
+  };
+
+  return { state, app, setData, reload, displayMode, modes, requestMode };
 }
 
 /** Sandboxed frames often cannot open windows; ask the host to open links. */

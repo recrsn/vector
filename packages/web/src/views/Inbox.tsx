@@ -1,14 +1,13 @@
 import type { ItemDetail, VectorItem } from "@vector/shared";
 import { AlertTimeline } from "@vector/ui/components/AlertTimeline.tsx";
+import { InboxRow } from "@vector/ui/components/InboxRow.tsx";
 import { ItemCard } from "@vector/ui/components/ItemCard.tsx";
 import { Button } from "@vector/ui/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@vector/ui/components/ui/empty";
-import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@vector/ui/components/ui/item";
+import { ItemGroup } from "@vector/ui/components/ui/item";
 import { Separator } from "@vector/ui/components/ui/separator";
 import { ArrowLeft, ChevronLeft, Inbox } from "lucide-react";
 import type { ItemAction } from "@vector/ui/lib/actions.ts";
-import { timeAgo } from "@vector/ui/lib/format.ts";
-import { Priority } from "@vector/ui/components/Priority.tsx";
 import { PageHeader } from "../components/PageHeader.tsx";
 
 /** Side by side on wide screens; one screen at a time (a stack) on narrow ones. */
@@ -24,44 +23,6 @@ interface InboxProps {
   onSelect: (id: string) => void;
   onBack: () => void;
   onAct: (item: VectorItem, action: ItemAction, note?: string) => Promise<void>;
-}
-
-function hint(item: VectorItem): string | null {
-  if (item.kind === "alert") return "Alert";
-  if (item.options.length > 0) {
-    return item.multiSelect ? `${item.options.length} options, pick any` : `${item.options.length} options`;
-  }
-  return null;
-}
-
-function Row({ item, selected, onSelect }: { item: VectorItem; selected: boolean; onSelect: (id: string) => void }) {
-  const extra = hint(item);
-  return (
-    <Item
-      size="sm"
-      variant={selected ? "outline" : "default"}
-      role="listitem"
-      className={`w-full rounded-lg px-3 py-2 text-left ${selected ? "bg-accent" : "hover:bg-accent/50"}`}
-      render={<button type="button" aria-current={selected ? "true" : undefined} onClick={() => onSelect(item.id)} />}
-    >
-      <ItemContent className="min-w-0 gap-0.5">
-        <ItemTitle className="w-full">
-          <span className={`min-w-0 flex-1 truncate ${selected ? "text-foreground" : "text-ink-soft"}`}>
-            {item.title}
-          </span>
-          <span className="shrink-0 text-xs font-normal text-muted-foreground tabular-nums">
-            {timeAgo(item.createdAt)}
-          </span>
-        </ItemTitle>
-        <ItemDescription className="line-clamp-1 text-pretty">{item.summary}</ItemDescription>
-        <span className="mt-1 flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-          <Priority severity={item.severity} />
-          {extra && <span className="shrink-0">{extra}</span>}
-          {item.source && <span className="truncate">{item.source}</span>}
-        </span>
-      </ItemContent>
-    </Item>
-  );
 }
 
 /** The bar above a detail screen in stack navigation. */
@@ -104,7 +65,7 @@ export function InboxView({ queue, held, focus, closed, layout, onSelect, onBack
             {queue.length > 0 && (
               <ItemGroup className="mt-1 gap-0.5">
                 {queue.map((item) => (
-                  <Row key={item.id} item={item} selected={item.id === focus?.id} onSelect={select} />
+                  <InboxRow key={item.id} item={item} selected={item.id === focus?.id} onSelect={select} />
                 ))}
               </ItemGroup>
             )}
@@ -116,7 +77,7 @@ export function InboxView({ queue, held, focus, closed, layout, onSelect, onBack
                 </h2>
                 <ItemGroup className="mt-1 gap-0.5">
                   {held.map((item) => (
-                    <Row key={item.id} item={item} selected={item.id === focus?.id} onSelect={select} />
+                    <InboxRow key={item.id} item={item} selected={item.id === focus?.id} onSelect={select} />
                   ))}
                 </ItemGroup>
               </section>

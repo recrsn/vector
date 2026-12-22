@@ -41,6 +41,7 @@ bun packages/server/src/index.ts --host 0.0.0.0 --port 4310
 | `record_update` | Record milestones and FYI updates without interrupting pending decisions. |
 | `get_item` | Fetch full details, links, metadata, timeline, and latest resolution. |
 | `list_items` | Filter items by `kind`, `category`, `status`, `severity`, `source`, or `search`. |
+| `open_inbox` | Show the person's inbox: pending and held decisions, firing and acknowledged alerts. Opens full screen where the host allows it. |
 | `update_item` | Update status (`acknowledged`, `resolved`, `silenced`, `withdrawn`, `archived`), `links`, or `metadata`. |
 | `resolve_decision` | Answer a decision: `approved`, `denied`, `held`, or `answered` with `optionIds`, a free-text `answer`, or both. Gate access client-side per agent. |
 | `list_scouts` | List scouts with their status, triggers and last run. |
@@ -63,7 +64,7 @@ bun packages/server/src/index.ts --host 0.0.0.0 --port 4310
 ### MCP Apps (`io.modelcontextprotocol/ui`, spec 2026-01-26)
 Hosts that support MCP Apps (T3 Code, Claude, and others) show these views inline under the tool call:
 - `ui://vector/item`: one decision, alert or update, with its actions. Bound to every tool that returns an item.
-- `ui://vector/list`: the result of `list_items`. Items that need the person come first; any row opens into the full card.
+- `ui://vector/list`: the result of `list_items` and `open_inbox`. Items that need the person come first; any row opens into the full card. When the host offers full screen, **Open inbox** expands it into the full inbox: lists for the inbox, updates and recent items, search across every item, the chosen item with all its actions and alert timeline, `j`/`k` to move and `/` to search. It refreshes every 20 s and after each action.
 
 The views refresh from the server when they load, so a card in an old chat shows the current state. Actions go back through the host as `resolve_decision` or `update_item` calls. The views live in `packages/mcp-ui` and use the official `@modelcontextprotocol/ext-apps` SDK. Each view builds to one self-contained HTML file with no external requests. Hosts without MCP Apps get the same data as JSON text.
 

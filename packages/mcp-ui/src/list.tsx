@@ -6,15 +6,18 @@ import { byUrgency, needsYou, outcomeLabel } from "@vector/ui/lib/items.ts";
 import { Button } from "@vector/ui/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@vector/ui/components/ui/collapsible";
 import { Item, ItemActions, ItemContent, ItemGroup, ItemSeparator, ItemTitle } from "@vector/ui/components/ui/item";
+import { Maximize2 } from "lucide-react";
 import { Fragment, StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { act, hasItems, structured, useVectorView } from "./host.ts";
+import { FullInbox } from "./Inbox.tsx";
 import { Status } from "./Status.tsx";
 import "./styles.css";
 
 const VISIBLE = 8;
 
-type Data = { items: VectorItem[] };
+/** open_inbox marks its result with view "inbox"; list_items results carry no view. */
+type Data = { items: VectorItem[]; view?: "inbox" };
 
 function statusLine(total: number, waiting: number): string {
   if (total === 0) return "No items match.";
@@ -25,16 +28,22 @@ function statusLine(total: number, waiting: number): string {
 }
 
 function ListView() {
-  const { state, app, setData } = useVectorView<Data>({
+  const { state, app, setData, displayMode, modes, requestMode } = useVectorView<Data>({
     name: "list",
     accept: hasItems,
-    // Re-run the same query so a reloaded chat shows the current state.
-    refresh: async (a, _data, args) =>
-      structured(await a.callServerTool({ name: "list_items", arguments: args }), hasItems),
+    // Re-run the same tool so a reloaded chat shows the current state.
+    refresh: async (a, data, args) =>
+      data.view === "inbox"
+        ? structured(await a.callServerTool({ name: "open_inbox", arguments: {} }), hasItems)
+        : structured(await a.callServerTool({ name: "list_items", arguments: args }), hasItems),
+    displayModes: ["inline", "fullscreen"],
   });
   const [openId, setOpenId] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
 
+  if (displayMode === "fullscreen" && app) {
+    return <FullInbox app={app} onExit={modes.includes("inline") ? () => void requestMode("inline") : null} />;
+  }
   if (state.phase !== "ready") return <Status state={state} />;
 
   const { items } = state.data;
@@ -47,7 +56,15 @@ function ListView() {
 
   return (
     <div className="p-4">
-      <p className="text-sm text-muted-foreground">{statusLine(items.length, waiting.length)}</p>
+      <div className="flex items-center gap-2">
+        <p className="text-sm text-muted-foreground">{statusLine(items.length, waiting.length)}</p>
+        {modes.includes("fullscreen") && (
+          <Button variant="ghost" size="sm" className="ml-auto" onClick={() => void requestMode("fullscreen")}>
+            <Maximize2 />
+            Open inbox
+          </Button>
+        )}
+      </div>
       {shown.length > 0 && (
         <ItemGroup className="mt-2">
           {shown.map((item, n) => {

@@ -111,7 +111,7 @@ const MCP_UI_VIEWS = [
   {
     id: "list",
     name: "Vector list",
-    description: "Inline list of items; items that need the person come first",
+    description: "List of items; items that need the person come first. Full screen, it is the full inbox",
   },
 ] as const satisfies ReadonlyArray<{ id: McpUiView; name: string; description: string }>;
 
@@ -322,6 +322,18 @@ const TOOL_DEFINITIONS = [
         limit: { type: "integer", minimum: 1, maximum: 200 },
       },
     },
+  },
+  {
+    name: "open_inbox",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    description:
+      "Show the person's Vector inbox: pending and held decisions, and firing and acknowledged alerts, most urgent first. Hosts that support full screen let the person open it as a full inbox, with search, updates, recent items and every action. Use it when the person asks to see or work through their inbox.",
+    _meta: {
+      ui: {
+        resourceUri: MCP_UI_RESOURCES.list,
+      },
+    },
+    inputSchema: { type: "object", properties: {} },
   },
   {
     name: "update_item",
@@ -1322,6 +1334,21 @@ export class VectorMcpServer {
             { type: "text", text: JSON.stringify({ items }, null, 2) },
           ],
           structuredContent: { items },
+          _meta: { ui: { resourceUri: MCP_UI_RESOURCES.list } },
+        };
+      }
+
+      case "open_inbox": {
+        const lists = await Promise.all([
+          this.store.listItems(ListItemsInputSchema.parse({ kind: "decision", status: "pending", limit: 200 })),
+          this.store.listItems(ListItemsInputSchema.parse({ kind: "alert", status: "firing", limit: 200 })),
+          this.store.listItems(ListItemsInputSchema.parse({ kind: "decision", status: "held", limit: 200 })),
+          this.store.listItems(ListItemsInputSchema.parse({ kind: "alert", status: "acknowledged", limit: 200 })),
+        ]);
+        const items = lists.flat();
+        return {
+          content: [{ type: "text", text: JSON.stringify({ items }, null, 2) }],
+          structuredContent: { items, view: "inbox" },
           _meta: { ui: { resourceUri: MCP_UI_RESOURCES.list } },
         };
       }
