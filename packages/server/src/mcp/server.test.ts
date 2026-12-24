@@ -7,6 +7,7 @@ import { SetupManager } from "../scouts/setup.ts";
 import { ScoutThreadStore } from "../scouts/threads.ts";
 import { ScoutStore } from "../scouts/store.ts";
 import { VectorStore } from "../store.ts";
+import { signWebhookPayload } from "../webhook.ts";
 
 describe("Vector Streamable HTTP MCP + Events + UI integration", () => {
   let ctx: DbContext;
@@ -295,6 +296,77 @@ describe("Vector Streamable HTTP MCP + Events + UI integration", () => {
     expect(events).toHaveLength(1);
     expect(events[0]?.payload.action).toBe("approved");
     expect(events[0]?.payload.resolvedVia).toBe("ui");
+  });
+
+  it("sends signed decision.created and decision.resolved webhooks with their metadata", async () => {
+    type Hook = { eventType: string; payload: Record<string, unknown> };
+    const hooks: Hook[] = [];
+    const secret = "advisor-secret";
+    const receiver = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch(req) {
+        const body = await req.text();
+        expect(req.headers.get("x-vector-signature-256")).toBe(`sha256=${await signWebhookPayload(secret, body)}`);
+        hooks.push(JSON.parse(body) as Hook);
+        return new Response("ok");
+      },
+    });
+    const received = async (count: number) => {
+      for (let i = 0; i < 100 && hooks.length < count; i++) await Bun.sleep(10);
+      expect(hooks).toHaveLength(count);
+    };
+    try {
+      const { sessionId } = await mcpCall("initialize", {});
+      for (const eventType of ["decision.created", "decision.resolved"]) {
+        const sub = await mcpCall(
+          "events/subscribe",
+          { eventType, deliveryMode: "webhook", webhookUrl: `http://127.0.0.1:${receiver.port}/`, webhookSecret: secret },
+          sessionId,
+        );
+        expect(sub.json.result?.subscriptionId).toBeTruthy();
+      }
+
+      const record = () =>
+        mcpCall(
+          "tools/call",
+          {
+            name: "record_decision",
+            arguments: {
+              title: "Merge the fix?",
+              summary: "The advisor could not settle it",
+              category: "deploy",
+              severity: "P1",
+              dedupeKey: "merge-fix",
+              source: "decision-advisor",
+              metadata: { advisorReviewed: true },
+            },
+          },
+          sessionId,
+        );
+      const created = await record();
+      const { itemId } = created.json.result?.structuredContent as { itemId: string };
+      await received(1);
+      expect(hooks[0]).toMatchObject({
+        eventType: "decision.created",
+        payload: { itemId, status: "pending", source: "decision-advisor", metadata: { advisorReviewed: true } },
+      });
+
+      // A repeat of an open decision is not a new one: the next hook is the resolution.
+      await record();
+      await mcpCall(
+        "tools/call",
+        { name: "resolve_decision", arguments: { itemId, action: "approved", metadata: { resolvedBy: "decision-advisor" } } },
+        sessionId,
+      );
+      await received(2);
+      expect(hooks[1]).toMatchObject({
+        eventType: "decision.resolved",
+        payload: { itemId, resolvedVia: "mcp", resolutionMetadata: { resolvedBy: "decision-advisor" } },
+      });
+    } finally {
+      receiver.stop(true);
+    }
   });
 
   it("allows resolving via MCP resolve_decision tool and records resolvedVia=mcp", async () => {

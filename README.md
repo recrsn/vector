@@ -56,7 +56,7 @@ bun packages/server/src/index.ts --host 0.0.0.0 --port 4310
 - **Result.** `resolution.action` is `approved`, `denied`, `held` or `answered`. For `answered`, `resolution.optionIds` holds the chosen ids in option order and `resolution.answer` holds the free text; the `decision.resolved` event also carries `choices`, the chosen labels. A free-text answer overrides any choice. `resolution.note` is an optional comment on the answer.
 
 ### MCP Events (`io.modelcontextprotocol/events` — SEP-3415)
-- `events/list` — Catalogs `decision.resolved` and `alert.updated`.
+- `events/list` — Catalogs `decision.created`, `decision.resolved` and `alert.updated`. `decision.created` fires once per new decision; recording again with the same `dedupeKey` while it is open emits nothing. `decision.resolved` carries the metadata passed to `resolve_decision` as `resolutionMetadata`.
 - `events/subscribe` / `events/unsubscribe` — Supports `push` (SSE on `GET /mcp`), `poll`, and signed HMAC-SHA256 `webhook`.
 - `events/poll` — Cursor-based catch-up (`afterCursor`) backed by SQLite so disconnected agents never miss a decision.
 - Also supports standard MCP `resources/subscribe` on `vector://items/{id}`, `vector://decisions/pending`, and `vector://alerts/active`.

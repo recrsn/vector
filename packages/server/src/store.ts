@@ -539,7 +539,23 @@ export class VectorStore {
     );
 
     const item = fromDecision(inserted);
-    this.emit({ type: "item.created", item });
+    const mcpEvent = await this.appendMcpEvent("decision.created", item, {
+      itemId: item.id,
+      dedupeKey: item.dedupeKey,
+      title: item.title,
+      summary: item.summary,
+      status: item.status,
+      severity: item.severity,
+      category: item.category,
+      source: item.source,
+      options: item.options,
+      multiSelect: item.multiSelect,
+      links: item.links,
+      metadata: item.metadata,
+      revision: item.revision,
+      createdAt: item.createdAt,
+    });
+    this.emit({ type: "item.created", item, mcpEvent });
     return { item, deduplicated: false };
   }
 

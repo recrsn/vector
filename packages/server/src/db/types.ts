@@ -1,3 +1,4 @@
+import type { McpEventType } from "@vector/shared";
 import type { Generated, Selectable } from "kysely";
 
 type Severity = "P0" | "P1" | "P2" | "info";
@@ -99,7 +100,7 @@ export interface ItemEventsTable {
 
 export interface McpEventsTable {
   cursor: Generated<number>;
-  event_type: "decision.resolved" | "alert.updated";
+  event_type: McpEventType;
   item_id: string;
   source: string | null;
   category: string | null;
@@ -109,7 +110,7 @@ export interface McpEventsTable {
 
 export interface McpSubscriptionsTable {
   id: string;
-  event_type: "decision.resolved" | "alert.updated";
+  event_type: McpEventType;
   delivery_mode: "push" | "poll" | "webhook";
   filter_json: string;
   webhook_url: string | null;

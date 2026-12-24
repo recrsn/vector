@@ -399,6 +399,40 @@ const TOOL_DEFINITIONS = [
 
 const EVENT_CATALOG = [
   {
+    name: "decision.created",
+    description:
+      "Emitted when a new decision is recorded. Recording again with the dedupeKey of a pending or held decision updates it and emits nothing.",
+    deliveryModes: ["push", "poll", "webhook"],
+    inputSchema: {
+      type: "object",
+      properties: {
+        itemId: { type: "string" },
+        category: { type: "string" },
+        source: { type: "string" },
+        severity: { type: "string", enum: ["P0", "P1", "P2", "info"] },
+      },
+    },
+    payloadSchema: {
+      type: "object",
+      properties: {
+        itemId: { type: "string" },
+        dedupeKey: { type: ["string", "null"] },
+        title: { type: "string" },
+        summary: { type: "string" },
+        status: { type: "string" },
+        severity: { type: "string" },
+        category: { type: "string" },
+        source: { type: ["string", "null"] },
+        options: { type: "array" },
+        multiSelect: { type: "boolean" },
+        links: { type: "array" },
+        metadata: { type: "object" },
+        revision: { type: "integer" },
+        createdAt: { type: "string" },
+      },
+    },
+  },
+  {
     name: "decision.resolved",
     description:
       "Emitted when a pending decision is approved, denied, held, or answered with options or free text.",
@@ -425,7 +459,11 @@ const EVENT_CATALOG = [
         resolvedVia: { type: "string", enum: ["ui", "mcp"] },
         source: { type: ["string", "null"] },
         links: { type: "array" },
-        metadata: { type: "object" },
+        metadata: { type: "object", description: "The decision's metadata" },
+        resolutionMetadata: {
+          type: "object",
+          description: "The metadata passed to resolve_decision; {} when none was passed",
+        },
         decidedAt: { type: "string" },
       },
     },
@@ -1265,7 +1303,7 @@ export class VectorMcpServer {
             : {}),
           resourceUri: `vector://items/${item.id}`,
           uiUrl: `${this.options.baseUrl}/items/${item.id}`,
-          eventTypes: ["decision.resolved"],
+          eventTypes: ["decision.created", "decision.resolved"],
         };
         return {
           content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],

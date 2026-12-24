@@ -290,7 +290,7 @@ export interface McpEventRecord {
   createdAt: string;
 }
 
-export const MCP_EVENT_TYPES = ["decision.resolved", "alert.updated"] as const;
+export const MCP_EVENT_TYPES = ["decision.created", "decision.resolved", "alert.updated"] as const;
 export type McpEventType = (typeof MCP_EVENT_TYPES)[number];
 
 /** MCP Apps views. `item` renders any single item; `list` renders a list result. */
