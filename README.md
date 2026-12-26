@@ -6,6 +6,9 @@ Agent-UI-first **Streamable HTTP MCP server + command-center web UI** built with
 
 Vector replaces high-volume structured approvals, alerts, and status feeds with deterministic deduplication, human triage, an immutable audit ledger, **MCP Events (`io.modelcontextprotocol/events`, SEP-3415)**, and **MCP UI (`io.modelcontextprotocol/ui`, SEP-1865)**.
 
+> [!WARNING]
+> Vector has no login. Anyone who can reach its port can read and answer your decisions, and can run shell commands on the host through a scout. It listens on `127.0.0.1` by default. Keep it there, or put it behind a proxy or private network that checks who connects. Never expose it to the internet.
+
 ## Quick Start
 
 ```bash
@@ -25,7 +28,7 @@ bun run start:demo
 - **Streamable HTTP MCP:** `http://127.0.0.1:4310/mcp`
 - **SQLite DB:** `~/.local/state/vector/vector.db` (override via `--db` or `VECTOR_DB_PATH`)
 
-To expose Vector to linked agents over Tailscale or LAN:
+To let agents on other machines reach Vector over a private network that you trust, such as a tailnet:
 
 ```bash
 bun packages/server/src/index.ts --host 0.0.0.0 --port 4310
@@ -127,3 +130,7 @@ The result carries the item and `resolution`, including the person's note. This 
 ## Install as an app
 
 Open the web UI in Chrome, Edge or Safari and choose **Install** (or **Add to Dock** or **Add to Home Screen**). Vector then opens in its own window and starts while offline. To get a notification for urgent items (P0 and P1 that need you), open the command menu (⌘K) and choose **Notify me about urgent items**. Notifications fire while Vector is open, including in the background. There is no push server.
+
+## License
+
+[MIT](LICENSE). Scouts depend on the [Claude Agent SDK](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk), which is not open source: Anthropic's own terms apply to it. The rest of Vector works without scouts.
