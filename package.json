@@ -19,6 +19,7 @@
   },
   "devDependencies": {
     "@types/bun": "latest",
+    "@vector/mcp-ui": "workspace:*",
     "bun-plugin-tailwind": "^0.1.2",
     "typescript": "^5.8.0"
   }

@@ -3,17 +3,15 @@
 // `bun run package --target=bun-linux-x64`.
 import { rmSync } from "node:fs";
 import { join, resolve } from "node:path";
-import type { McpUiView } from "@vector/shared";
+import { buildMcpUiViews } from "@vector/mcp-ui/build";
 import tailwind from "bun-plugin-tailwind";
-import { buildMcpUiView } from "../packages/server/src/mcp/ui-loader.ts";
 
 const root = resolve(import.meta.dir, "..");
 const out = join(root, "dist");
 const target = (process.argv.find((a) => a.startsWith("--target="))?.slice("--target=".length) ??
   `bun-${process.platform}-${process.arch}`) as Bun.Build.CompileTarget;
 
-const VIEWS: McpUiView[] = ["item", "list"];
-const views = Object.fromEntries(await Promise.all(VIEWS.map(async (v) => [v, await buildMcpUiView(v)] as const)));
+const views = await buildMcpUiViews();
 
 rmSync(out, { recursive: true, force: true });
 const result = await Bun.build({

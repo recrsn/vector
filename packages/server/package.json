@@ -10,5 +10,8 @@
     "kysely-bun-sqlite": "latest",
     "zod": "^3.24.2",
     "@vector/scouts": "workspace:*"
+  },
+  "devDependencies": {
+    "@vector/mcp-ui": "workspace:*"
   }
 }
