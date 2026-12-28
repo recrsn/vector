@@ -4,6 +4,7 @@ import { parseArgs } from "node:util";
 import { createDatabase } from "./db/client.ts";
 import { createVectorApp } from "./http.ts";
 import { seedDemoData } from "./seed.ts";
+import { seedDemoTasks } from "./tasks/seed.ts";
 import { runScout, runSetupTurn, sdkQuery } from "@vector/scouts";
 import { ScoutManager } from "./scouts/manager.ts";
 import { SetupManager } from "./scouts/setup.ts";
@@ -11,6 +12,7 @@ import { ScoutStore } from "./scouts/store.ts";
 import { ScoutThreadStore } from "./scouts/threads.ts";
 import { installService, serviceStatus, uninstallService } from "./service.ts";
 import { VectorStore } from "./store.ts";
+import { TaskStore } from "./tasks/store.ts";
 import { webRoutes } from "./web.ts";
 
 const USAGE = `Usage:
@@ -48,7 +50,11 @@ async function serve() {
   const dbCtx = await createDatabase(dbPath);
   const store = new VectorStore(dbCtx.db);
   const scoutStore = new ScoutStore(dbCtx.db);
-  if (values.demo) await seedDemoData(store, scoutStore);
+  const taskStore = new TaskStore(dbCtx.db);
+  if (values.demo) {
+    await seedDemoData(store, scoutStore);
+    await seedDemoTasks(taskStore, dbCtx.db);
+  }
 
   const threadStore = new ScoutThreadStore(dbCtx.db);
   // Scouts and the authoring agent run the claude executable found on Vector's PATH.
@@ -69,6 +75,7 @@ async function serve() {
 
   const app = createVectorApp({
     store,
+    tasks: taskStore,
     scouts: { store: scoutStore, manager: scoutManager, threads: threadStore, setup: setupManager },
     baseUrl,
   });

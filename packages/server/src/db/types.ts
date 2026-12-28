@@ -268,7 +268,52 @@ export interface ScoutMemoriesTable {
   updated_at: string;
 }
 
+export interface TasksTable {
+  id: string;
+  /** The task's identity: one task per key. */
+  key: string;
+  title: string;
+  goal: string;
+  body_md: string | null;
+  status: string;
+  status_note: string | null;
+  owner: string;
+  thread_url: string | null;
+  links_json: string;
+  stale_after_hours: number;
+  resume_at: string | null;
+  created_at: string;
+  updated_at: string;
+  closed_at: string | null;
+}
+
+export interface TaskPhasesTable {
+  task_id: string;
+  key: string;
+  position: number;
+  title: string;
+  description: string;
+  status: string;
+  result: string | null;
+  links_json: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface TaskEntriesTable {
+  seq: Generated<number>;
+  id: string;
+  task_id: string;
+  changes_json: string;
+  note: string | null;
+  by: string | null;
+  created_at: string;
+}
+
 export interface Database {
+  tasks: TasksTable;
+  task_phases: TaskPhasesTable;
+  task_entries: TaskEntriesTable;
   scout_watches: ScoutWatchesTable;
   scout_signals: ScoutSignalsTable;
   scout_observations: ScoutObservationsTable;
@@ -307,3 +352,6 @@ export type ScoutWatchRow = Selectable<ScoutWatchesTable>;
 export type ScoutSignalRow = Selectable<ScoutSignalsTable>;
 export type ScoutObservationRow = Selectable<ScoutObservationsTable>;
 export type ScoutMemoryRow = Selectable<ScoutMemoriesTable>;
+export type TaskRow = Selectable<TasksTable>;
+export type TaskPhaseRow = Selectable<TaskPhasesTable>;
+export type TaskEntryRow = Selectable<TaskEntriesTable>;

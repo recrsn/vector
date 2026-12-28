@@ -1,4 +1,4 @@
-import type { VectorItem } from "@vector/shared";
+import { type Task, taskStale, type VectorItem } from "@vector/shared";
 import { THREAD_STREAM_EVENT } from "./lib/thread-stream.ts";
 import type { ItemAction } from "@vector/ui/lib/actions.ts";
 import { byUrgency, itemPath, needsYou, onHold } from "@vector/ui/lib/items.ts";
@@ -18,7 +18,7 @@ import {
 import { cn } from "cn";
 import { Info, Search, WifiOff } from "lucide-react";
 import { NavLink, Outlet, ScrollRestoration, useLocation, useNavigate } from "react-router";
-import { act, fetchActiveItems } from "./api.ts";
+import { act, fetchActiveItems, fetchTasks } from "./api.ts";
 import type { AppContext } from "./app-context.ts";
 import { isTyping } from "./lib/keys.ts";
 import { type Command, CommandMenu, ShortcutSheet } from "./components/Overlay.tsx";
@@ -60,6 +60,9 @@ export function Layout() {
   const [reloads, setReloads] = useState(0);
   const [scoutReloads, setScoutReloads] = useState(0);
   const [threadReloads, setThreadReloads] = useState(0);
+  const [loadedTasks, setLoadedTasks] = useState<Task[] | null>(null);
+  const [taskReloads, setTaskReloads] = useState(0);
+  const [now, setNow] = useState(Date.now);
   const [offline, setOffline] = useState(false);
   const [overlay, setOverlay] = useState<"commands" | "shortcuts" | null>(null);
   const [theme, setTheme] = useTheme();
@@ -103,6 +106,27 @@ export function Layout() {
     void reload();
   }, [reload]);
 
+  // No event says that a task went quiet, so the clock decides.
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  const tasks = useMemo(() => loadedTasks?.map((t) => ({ ...t, stale: taskStale(t, now) })) ?? null, [loadedTasks, now]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchTasks()
+      .then((next) => {
+        if (!cancelled) setLoadedTasks(next);
+      })
+      .catch(() => {
+        // Keep the last good list; the connection notice covers outages.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [taskReloads]);
+
   // Live updates. One connection for the page; handlers read the latest reload.
   const reloadRef = useRef(reload);
   reloadRef.current = reload;
@@ -118,7 +142,11 @@ export function Layout() {
       clearTimeout(offlineTimer);
       setOffline(false);
     };
-    es.addEventListener("connected", onUp);
+    es.addEventListener("connected", () => {
+      onUp();
+      // Task changes during an outage have no replay.
+      setTaskReloads((n) => n + 1);
+    });
     es.onopen = onUp;
     es.onerror = () => {
       clearTimeout(offlineTimer);
@@ -131,6 +159,11 @@ export function Layout() {
       clearTimeout(scoutDebounce);
       scoutDebounce = setTimeout(() => setScoutReloads((n) => n + 1), 250);
     };
+    let taskDebounce: ReturnType<typeof setTimeout> | undefined;
+    es.addEventListener("task.changed", () => {
+      clearTimeout(taskDebounce);
+      taskDebounce = setTimeout(() => setTaskReloads((n) => n + 1), 150);
+    });
     es.addEventListener("scout.changed", onScout);
     es.addEventListener("scout.deleted", onScout);
     es.addEventListener("thread.changed", () => setThreadReloads((n) => n + 1));
@@ -162,6 +195,7 @@ export function Layout() {
     return () => {
       clearTimeout(debounce);
       clearTimeout(scoutDebounce);
+      clearTimeout(taskDebounce);
       clearTimeout(offlineTimer);
       es.close();
     };
@@ -209,6 +243,7 @@ export function Layout() {
       { id: "go-inbox", label: "Go to Inbox", group: "Actions", run: () => navigate("/") },
       { id: "go-alerts", label: "Go to Alerts", group: "Actions", run: () => navigate("/alerts") },
       { id: "go-updates", label: "Go to Updates", group: "Actions", run: () => navigate("/updates") },
+      { id: "go-tasks", label: "Go to Tasks", group: "Actions", run: () => navigate("/tasks") },
       { id: "go-history", label: "Go to History", group: "Actions", run: () => navigate("/history") },
       { id: "go-scouts", label: "Go to Scouts", group: "Actions", run: () => navigate("/scouts") },
       {
@@ -260,8 +295,11 @@ export function Layout() {
     for (const item of [...queue, ...held, ...acknowledged, ...updates]) {
       list.push({ id: `item-${item.id}`, label: item.title, group: "Items", run: () => openItem(item) });
     }
+    for (const task of tasks ?? []) {
+      list.push({ id: `task-${task.id}`, label: task.title, group: "Items", run: () => navigate(`/tasks/${task.id}`) });
+    }
     return list;
-  }, [navigate, theme, setTheme, notifyOn, queue, held, acknowledged, updates, openItem]);
+  }, [tasks, navigate, theme, setTheme, notifyOn, queue, held, acknowledged, updates, openItem]);
 
   const tabs = [
     { to: "/", label: "Inbox", count: queue.length, match: (p: string) => p === "/" || p.startsWith("/items") },
@@ -272,6 +310,12 @@ export function Layout() {
       match: (p: string) => p.startsWith("/alerts"),
     },
     { to: "/updates", label: "Updates", match: (p: string) => p.startsWith("/updates") },
+    {
+      to: "/tasks",
+      label: "Tasks",
+      count: tasks?.filter((t) => t.stale).length,
+      match: (p: string) => p.startsWith("/tasks"),
+    },
     { to: "/scouts", label: "Scouts", match: (p: string) => p.startsWith("/scouts") },
     { to: "/history", label: "History", match: (p: string) => p.startsWith("/history") },
   ];
@@ -281,6 +325,8 @@ export function Layout() {
     queue,
     held,
     updates,
+    tasks,
+    taskReloads,
     reloads,
     scoutReloads,
     threadReloads,

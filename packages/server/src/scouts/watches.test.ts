@@ -4,6 +4,7 @@ import { memoryPrompt, type RunScoutParams, type ScoutRunOutcome } from "@vector
 import { createDatabase, type DbContext } from "../db/client.ts";
 import { createVectorApp } from "../http.ts";
 import { VectorStore } from "../store.ts";
+import { TaskStore } from "../tasks/store.ts";
 import type { ScoutServices } from "./http.ts";
 import { ScoutManager } from "./manager.ts";
 import { SetupManager } from "./setup.ts";
@@ -169,7 +170,7 @@ describe("watches", () => {
   });
 
   test("track_signal over HTTP creates a pending watch, repeats idempotently and can wake the scout", async () => {
-    const app = createVectorApp({ store: new VectorStore(ctx.db), scouts: services, baseUrl: "http://x" });
+    const app = createVectorApp({ store: new VectorStore(ctx.db), tasks: new TaskStore(ctx.db), scouts: services, baseUrl: "http://x" });
     const post = (body: unknown) =>
       app.fetch(
         new Request("http://x/api/scouts/release/signals", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),

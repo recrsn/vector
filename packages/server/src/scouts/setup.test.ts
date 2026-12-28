@@ -4,6 +4,7 @@ import { RecordAlertInputSchema } from "@vector/shared";
 import { createDatabase, type DbContext } from "../db/client.ts";
 import { createVectorApp } from "../http.ts";
 import { VectorStore } from "../store.ts";
+import { TaskStore } from "../tasks/store.ts";
 import { ScoutManager } from "./manager.ts";
 import { SetupManager } from "./setup.ts";
 import { ScoutStore } from "./store.ts";
@@ -54,7 +55,7 @@ describe("setup threads", () => {
     );
     await manager.start();
     await setup.start();
-    app = createVectorApp({ store, scouts: { store: scouts, manager, threads, setup }, baseUrl: "http://x" });
+    app = createVectorApp({ store, tasks: new TaskStore(ctx.db), scouts: { store: scouts, manager, threads, setup }, baseUrl: "http://x" });
   });
 
   afterEach(async () => {

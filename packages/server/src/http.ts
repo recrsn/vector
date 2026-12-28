@@ -10,11 +10,14 @@ import {
 import { z } from "zod";
 import { VectorMcpServer } from "./mcp/server.ts";
 import { handleScoutApi, handleThreadApi, type ScoutServices } from "./scouts/http.ts";
+import { handleTaskApi } from "./tasks/http.ts";
+import type { TaskStore } from "./tasks/store.ts";
 import { VectorError, type VectorStore } from "./store.ts";
 
 export interface VectorServerOptions {
   store: VectorStore;
   scouts: ScoutServices;
+  tasks: TaskStore;
   baseUrl: string;
 }
 
@@ -24,6 +27,7 @@ export function createVectorApp(options: VectorServerOptions) {
   const { store } = options;
   const mcp = new VectorMcpServer(store, {
     scouts: options.scouts,
+    tasks: options.tasks,
     baseUrl: options.baseUrl,
   });
 
@@ -54,6 +58,8 @@ export function createVectorApp(options: VectorServerOptions) {
   const unsubscribeUi = store.onChange((change) => broadcast(change.type, change));
   const unsubscribeScouts = options.scouts.manager.onChange((change) => broadcast(change.type, change));
   const unsubscribeThreads = options.scouts.setup.onChange((change) => broadcast(change.type, change));
+
+  const unsubscribeTasks = options.tasks.onChange((change) => broadcast(change.type, change));
 
   async function handleApi(req: Request, url: URL): Promise<Response> {
     const path = url.pathname;
@@ -141,6 +147,9 @@ export function createVectorApp(options: VectorServerOptions) {
       throw new VectorError(`Invalid kind: ${String(kind)}`, "INVALID_KIND", 400);
     }
 
+    const taskResponse = await handleTaskApi(options.tasks, req, url);
+    if (taskResponse) return taskResponse;
+
     const scoutResponse = (await handleThreadApi(options.scouts, req, url)) ?? (await handleScoutApi(options.scouts, store, req, url));
     if (scoutResponse) return scoutResponse;
 
@@ -194,6 +203,7 @@ export function createVectorApp(options: VectorServerOptions) {
       unsubscribeUi();
       unsubscribeScouts();
       unsubscribeThreads();
+      unsubscribeTasks();
       mcp.close();
       for (const ctrl of uiClients) {
         try {

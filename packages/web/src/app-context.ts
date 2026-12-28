@@ -1,4 +1,4 @@
-import type { VectorItem } from "@vector/shared";
+import type { Task, VectorItem } from "@vector/shared";
 import type { ItemAction } from "@vector/ui/lib/actions.ts";
 import { useOutletContext } from "react-router";
 
@@ -9,6 +9,10 @@ export interface AppContext {
   queue: VectorItem[];
   held: VectorItem[];
   updates: VectorItem[];
+  /** Null until the first load. `stale` follows the clock. */
+  tasks: Task[] | null;
+  /** Bumps when any task changes. */
+  taskReloads: number;
   /** Bumps on every reload, so routes can refetch their own data. */
   reloads: number;
   /** Bumps when any scout or scout run changes. */

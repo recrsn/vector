@@ -641,6 +641,55 @@ const migration008ScoutWatches: Migration = {
   },
 };
 
+const migration015Tasks: Migration = {
+  async up(db: Kysely<unknown>) {
+    const run = (q: string) => sql.raw(q).execute(db);
+    await run(`CREATE TABLE tasks (
+      id TEXT PRIMARY KEY,
+      key TEXT NOT NULL UNIQUE,
+      title TEXT NOT NULL,
+      goal TEXT NOT NULL,
+      body_md TEXT,
+      status TEXT NOT NULL,
+      status_note TEXT,
+      owner TEXT NOT NULL,
+      thread_url TEXT,
+      links_json TEXT NOT NULL DEFAULT '[]',
+      stale_after_hours INTEGER NOT NULL,
+      resume_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      closed_at TEXT)`);
+    await run(`CREATE INDEX idx_tasks_status ON tasks (status, updated_at)`);
+    await run(`CREATE TABLE task_phases (
+      task_id TEXT NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
+      key TEXT NOT NULL,
+      position INTEGER NOT NULL,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL,
+      result TEXT,
+      links_json TEXT NOT NULL DEFAULT '[]',
+      started_at TEXT,
+      finished_at TEXT,
+      PRIMARY KEY (task_id, key))`);
+    await run(`CREATE TABLE task_entries (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      id TEXT NOT NULL UNIQUE,
+      task_id TEXT NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
+      changes_json TEXT NOT NULL,
+      note TEXT,
+      by TEXT,
+      created_at TEXT NOT NULL)`);
+    await run(`CREATE INDEX idx_task_entries_task ON task_entries (task_id, seq)`);
+  },
+  async down(db: Kysely<unknown>) {
+    await db.schema.dropTable("task_entries").ifExists().execute();
+    await db.schema.dropTable("task_phases").ifExists().execute();
+    await db.schema.dropTable("tasks").ifExists().execute();
+  },
+};
+
 export const vectorMigrationProvider: MigrationProvider = {
   async getMigrations() {
     return {
@@ -658,6 +707,7 @@ export const vectorMigrationProvider: MigrationProvider = {
       "012_scout_events": migration012ScoutEvents,
       "013_signal_recipes": migration013SignalRecipes,
       "014_alert_close_reason": migration014AlertCloseReason,
+      "015_tasks": migration015Tasks,
     };
   },
 };

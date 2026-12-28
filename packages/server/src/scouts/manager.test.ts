@@ -7,6 +7,7 @@ import type { RunScoutParams, ScoutRunOutcome } from "@vector/scouts";
 import { createDatabase, type DbContext } from "../db/client.ts";
 import { createVectorApp } from "../http.ts";
 import { VectorStore } from "../store.ts";
+import { TaskStore } from "../tasks/store.ts";
 import { ScoutManager } from "./manager.ts";
 import type { ScoutServices } from "./http.ts";
 import { SetupManager } from "./setup.ts";
@@ -118,7 +119,7 @@ describe("scouts", () => {
     expect(events[1]!.bodyMd).toContain("> old.yaml");
     expect(events[1]!.bodyMd).toContain("> deploy-prod.yaml");
 
-    const res = await createVectorApp({ store, scouts: services, baseUrl: "http://x" }).fetch(new Request(`http://x/api/scouts/${scout.id}`));
+    const res = await createVectorApp({ store, tasks: new TaskStore(ctx.db), scouts: services, baseUrl: "http://x" }).fetch(new Request(`http://x/api/scouts/${scout.id}`));
     const { scout: detail } = (await res.json()) as { scout: { timeline: { type: string }[] } };
     expect(detail.timeline.filter((e) => e.type === "event")).toHaveLength(2);
   });
@@ -234,7 +235,7 @@ describe("scouts", () => {
   });
 
   test("the webhook trigger needs the token and a webhook trigger", async () => {
-    const app = createVectorApp({ store, scouts: services, baseUrl: "http://x" });
+    const app = createVectorApp({ store, tasks: new TaskStore(ctx.db), scouts: services, baseUrl: "http://x" });
     const scout = await scouts.createScout(input({ enabled: true, triggers: [{ kind: "webhook" }] }));
     const post = (token: string) =>
       app.fetch(
@@ -283,7 +284,7 @@ describe("scouts", () => {
   });
 
   test("PATCH changes only the fields it sends, and null clears optional ones", async () => {
-    const app = createVectorApp({ store, scouts: services, baseUrl: "http://x" });
+    const app = createVectorApp({ store, tasks: new TaskStore(ctx.db), scouts: services, baseUrl: "http://x" });
     await scouts.createScout(
       input({ triggers: [{ kind: "interval", everyMinutes: 15 }], model: "claude-sonnet-5-5", maxTurns: 7, effort: "high", maxBudgetUsd: 2, cwd: "/tmp/w" }),
     );

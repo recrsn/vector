@@ -7,6 +7,7 @@ import { SetupManager } from "../scouts/setup.ts";
 import { ScoutThreadStore } from "../scouts/threads.ts";
 import { ScoutStore } from "../scouts/store.ts";
 import { VectorStore } from "../store.ts";
+import { TaskStore } from "../tasks/store.ts";
 import { signWebhookPayload } from "../webhook.ts";
 
 describe("Vector Streamable HTTP MCP + Events + UI integration", () => {
@@ -34,7 +35,7 @@ describe("Vector Streamable HTTP MCP + Events + UI integration", () => {
       resolveClaude: () => null,
       workDir: "/tmp",
     });
-    app = createVectorApp({ store, scouts: { store: scoutStore, manager, threads, setup }, baseUrl });
+    app = createVectorApp({ store, tasks: new TaskStore(ctx.db), scouts: { store: scoutStore, manager, threads, setup }, baseUrl });
   });
 
   afterEach(async () => {
@@ -106,7 +107,7 @@ describe("Vector Streamable HTTP MCP + Events + UI integration", () => {
       .filter((t) => (t as { annotations?: { readOnlyHint?: boolean } }).annotations?.readOnlyHint)
       .map((t) => t.name)
       .sort();
-    expect(readOnly).toEqual(["get_item", "get_scout", "list_items", "list_scouts", "open_inbox", "wait_for_decision"]);
+    expect(readOnly).toEqual(["get_item", "get_scout", "get_task", "list_items", "list_scouts", "list_tasks", "open_inbox", "wait_for_decision"]);
 
     const listed = await mcpCall("resources/list", {}, sessionId);
     const uris = ((listed.json.result?.resources ?? []) as Array<{ uri: string; mimeType: string }>)

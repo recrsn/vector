@@ -47,6 +47,10 @@ bun packages/server/src/index.ts --host 0.0.0.0 --port 4310
 | `open_inbox` | Show the person's inbox: pending and held decisions, firing and acknowledged alerts. Opens full screen where the host allows it. |
 | `update_item` | Update status (`acknowledged`, `resolved`, `silenced`, `withdrawn`, `archived`), `links`, or `metadata`. |
 | `resolve_decision` | Answer a decision: `approved`, `denied`, `held`, or `answered` with `optionIds`, a free-text `answer`, or both. Gate access client-side per agent. |
+| `start_task` | Track work with its planned phases. Safe to retry: an existing `key` returns that task unchanged. See [Tasks](#tasks). |
+| `update_task` | Report progress: phases, results, links, notes and status in one call. |
+| `get_task` | Read one task with its phases, results, links and history. |
+| `list_tasks` | Short rows for overviews and audits. Filter by `status`, `open`, `stale`, `owner`, `updatedBefore` or `search`. |
 | `list_scouts` | List scouts with their status, triggers and last run. |
 | `get_scout` | Read one scout: instructions, notebook, state, triggers and recent runs. |
 | `save_scout` | Create a scout, or update the one with this name. See [Scouts](#scouts). |
@@ -57,6 +61,16 @@ bun packages/server/src/index.ts --host 0.0.0.0 --port 4310
 - **Choices.** Without `options` the person answers Approve or Deny. Each option has an `id`, a short `label`, an optional one-sentence `description` and an optional `style` (`primary` marks the recommended one). Set `multiSelect: true` to let the person pick several.
 - **Own answer.** Every decision also offers "Something else": the person types an answer in their own words.
 - **Result.** `resolution.action` is `approved`, `denied`, `held` or `answered`. For `answered`, `resolution.optionIds` holds the chosen ids in option order and `resolution.answer` holds the free text; the `decision.resolved` event also carries `choices`, the chosen labels. A free-text answer overrides any choice. `resolution.note` is an optional comment on the answer.
+
+### Tasks
+A task is work with one or more planned phases. The **Tasks** tab shows which phase each task is on, who owns it, what is done, and the pull requests, plans and threads that show it.
+
+- **Complete means complete.** A phase finishes only with a `result` that says what was done. A task is `completed` only when every phase is done, and finishing the last phase completes it.
+- **Ending early.** `stopped` means the work ended with phases left, and `paused` means it will continue. Both need a `note` that says why. A stopped task takes no phase work until someone sets it to `in_progress`.
+- **Plan changes.** `addPhases` adds phases and reopens a completed task. `removePhases` takes only phases that never started, needs a `note`, and stays in the history.
+- **Forgotten work.** An open task is stale when it is in progress with no update for `staleAfterHours` (default 48), when it is past its `resumeAt`, or when it is paused for 7 days with no `resumeAt`. Stale tasks come first in the Tasks tab, and the tab shows their count. Agents find them with `list_tasks` and `stale: true`.
+- **Links.** `http(s)`, `t3-thread://`, `slack://` and `vector://items/<id>` URLs, on the task or on a phase.
+- **HTTP.** `GET /api/tasks`, `POST /api/tasks`, `GET /api/tasks/<id or key>` and `PATCH /api/tasks/<id or key>` take the same fields. URL-encode the key.
 
 ### MCP Events (`io.modelcontextprotocol/events` — SEP-3415)
 - `events/list` — Catalogs `decision.created`, `decision.resolved` and `alert.updated`. `decision.created` fires once per new decision; recording again with the same `dedupeKey` while it is open emits nothing. `decision.resolved` carries the metadata passed to `resolve_decision` as `resolutionMetadata`.

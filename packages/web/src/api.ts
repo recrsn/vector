@@ -13,6 +13,9 @@ import type {
   ScoutRunDetail,
   ScoutSetupContext,
   ScoutThread,
+  Task,
+  TaskDetail,
+  UpdateTaskInput,
   VectorItem,
 } from "@vector/shared";
 import type { ActionIntent } from "@vector/ui/lib/actions.ts";
@@ -108,7 +111,7 @@ export async function act(
   return data.item;
 }
 
-// ---------- scouts ----------
+// ---------- requests ----------
 
 async function send<T>(method: string, path: string, body?: unknown, fallback = "The request failed."): Promise<T> {
   const res = await fetch(path, {
@@ -119,6 +122,23 @@ async function send<T>(method: string, path: string, body?: unknown, fallback = 
   if (!res.ok) throw await readError(res, fallback);
   return (await res.json()) as T;
 }
+
+// ---------- tasks ----------
+
+export async function fetchTasks(): Promise<Task[]> {
+  // The server lists open tasks first, so the limit only cuts old closed ones.
+  return (await send<{ tasks: Task[] }>("GET", "/api/tasks?limit=500", undefined, "Could not load tasks.")).tasks;
+}
+
+export async function fetchTask(id: string): Promise<TaskDetail> {
+  return (await send<{ task: TaskDetail }>("GET", `/api/tasks/${encodeURIComponent(id)}`, undefined, "Could not load this task.")).task;
+}
+
+export async function updateTask(id: string, patch: UpdateTaskInput): Promise<void> {
+  await send("PATCH", `/api/tasks/${encodeURIComponent(id)}`, patch, "The task was not saved.");
+}
+
+// ---------- scouts ----------
 
 const scoutPath = (id: string) => `/api/scouts/${encodeURIComponent(id)}`;
 

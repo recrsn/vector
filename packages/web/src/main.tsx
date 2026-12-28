@@ -10,6 +10,7 @@ import { ScoutWatchesRoute } from "./routes/ScoutWatchesRoute.tsx";
 import { ScoutSettingsRoute } from "./routes/ScoutSettingsRoute.tsx";
 import { ScoutStudioRoute } from "./routes/ScoutStudioRoute.tsx";
 import { ScoutsRoute } from "./routes/ScoutsRoute.tsx";
+import { TasksRoute } from "./routes/TasksRoute.tsx";
 import "./styles.css";
 
 const router = createBrowserRouter([
@@ -22,6 +23,8 @@ const router = createBrowserRouter([
       { path: "alerts/:itemId", element: <AlertsRoute /> },
       { path: "updates", element: <UpdatesRoute /> },
       { path: "updates/:itemId", element: <UpdatesRoute /> },
+      { path: "tasks", element: <TasksRoute /> },
+      { path: "tasks/:taskId", element: <TasksRoute /> },
       { path: "scouts", element: <ScoutsRoute /> },
       { path: "scouts/new", element: <ScoutStudioRoute /> },
       { path: "scouts/:name", element: <ScoutsRoute /> },

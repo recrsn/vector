@@ -26,6 +26,8 @@ import {
   type VectorStore,
 } from "../store.ts";
 import { scoutDetail, type ScoutServices, trackSignal } from "../scouts/http.ts";
+import { callTaskTool, TASK_INSTRUCTIONS, TASK_TOOL_DEFINITIONS } from "../tasks/mcp.ts";
+import type { TaskStore } from "../tasks/store.ts";
 import { signWebhookPayload } from "../webhook.ts";
 import { loadMcpUiHtml } from "./ui-loader.ts";
 
@@ -99,6 +101,7 @@ const SERVER_INSTRUCTIONS = `Vector is where you ask the person for decisions an
 - Read the person's note in resolution.note and follow it word for word.
 - Use record_update for progress the person does not need to act on, and record_alert for problems that need attention.
 - An alert is identified by its dedupeKey. Call record_alert again with the same key each time you check: send the latest title, summary, severity and bodyMd, and state "resolved" when it recovers. Each call adds an entry to the alert's timeline. A firing report reopens a resolved alert.
+${TASK_INSTRUCTIONS}
 - Scouts are monitoring agents that Vector runs on triggers. Use list_scouts and get_scout to read what they know, save_scout to set one up, and run_scout to start a run now.
 - To have a scout verify something you changed, such as a pull request, call track_signal with the subject's canonical key (pr:<owner>/<repo>#<number>) and the signal that proves it works. Call it as soon as you know the signal, even before the change ships: the scout starts watching when it sees the change go live. get_scout shows each watch's signals and verdict. When the subject needs a later look, such as a check after a 24-hour soak, set watch.checkInMinutes (or checkAt) and watch.checkReason: the scout wakes then.`;
 
@@ -655,6 +658,7 @@ export class VectorMcpServer {
     private readonly store: VectorStore,
     private readonly options: {
       scouts: ScoutServices;
+      tasks: TaskStore;
       baseUrl: string;
     },
   ) {
@@ -1065,7 +1069,7 @@ export class VectorMcpServer {
         return {};
 
       case "tools/list":
-        return { tools: [...TOOL_DEFINITIONS, ...SCOUT_TOOL_DEFINITIONS] };
+        return { tools: [...TOOL_DEFINITIONS, ...TASK_TOOL_DEFINITIONS, ...SCOUT_TOOL_DEFINITIONS] };
 
       case "tools/call":
         return this.handleToolCall(params, signal);
@@ -1283,6 +1287,11 @@ export class VectorMcpServer {
   ): Promise<unknown> {
     const name = z.string().min(1).parse(params.name);
     const args = (params.arguments ?? {}) as Record<string, unknown>;
+
+    const taskPayload = await callTaskTool(this.options.tasks, this.options.baseUrl, name, args);
+    if (taskPayload) {
+      return { content: [{ type: "text", text: JSON.stringify(taskPayload, null, 2) }], structuredContent: taskPayload };
+    }
 
     switch (name) {
       case "record_decision": {
