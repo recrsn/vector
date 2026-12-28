@@ -43,7 +43,7 @@ export const TASK_TOOL_DEFINITIONS = [
     name: "start_task",
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     description:
-      "Start tracking a task with its planned phases. The first phase becomes active. List every phase you plan, so a person can see how much is left. If the key exists, the task comes back unchanged with created=false: continue it with update_task.",
+      "Start tracking a task with its planned phases. The first phase becomes active. List every phase you plan, so a person can see how much is left. If the key exists, the task comes back unchanged with created=false: continue it with update_task. To record work already under way, start it, then report the finished phases with update_task.",
     inputSchema: {
       type: "object",
       required: ["key", "title", "goal", "owner", "phases"],
@@ -158,6 +158,7 @@ function row(t: Task) {
     phasesTotal: t.phasesTotal,
     currentPhase: phase ? { key: phase.key, title: phase.title, status: phase.status } : null,
     stale: t.stale,
+    staleAfterHours: t.staleAfterHours,
     updatedAt: t.updatedAt,
     resumeAt: t.resumeAt,
     closedAt: t.closedAt,

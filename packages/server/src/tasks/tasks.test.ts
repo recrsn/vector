@@ -43,6 +43,11 @@ describe("tasks", () => {
     expect(again.task).toEqual(first.task);
   });
 
+  it("rejects phase progress in start_task instead of dropping it", () => {
+    const input = { key: "a", title: "T", goal: "G", owner: "o", phases: [{ title: "P", status: "done" }] };
+    expect(StartTaskInputSchema.safeParse(input).success).toBe(false);
+  });
+
   it("completes only when every phase is done, each with a result", async () => {
     await start();
     expect(await code(update({ status: "completed" }))).toBe("PHASES_OPEN");
@@ -132,6 +137,7 @@ describe("tasks", () => {
       owner: "web-stream",
       stale: { reason: "quiet" },
       updatedAt: old,
+      staleAfterHours: 48,
       currentPhase: { key: "build-it", status: "active" },
     });
     expect(stale.tasks[0]).not.toHaveProperty("phases");

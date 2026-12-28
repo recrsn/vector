@@ -20,7 +20,7 @@ export const TaskLinkSchema = z.object({
   url: z
     .string()
     .max(2048)
-    .regex(/^(https?|t3-thread|slack|vector):\/\/\S+$/i, "Use an http(s), t3-thread, slack or vector:// URL"),
+    .regex(/^(https?|t3-thread|slack|vector):\/\/\S+$/i, "Use an http(s), t3-thread, slack or vector:// URL. Put a local file path in the note or result"),
 });
 export type TaskLink = z.infer<typeof TaskLinkSchema>;
 
@@ -35,7 +35,7 @@ export const TaskPhaseInputSchema = z.object({
   key: PhaseKeySchema.optional(),
   title: z.string().trim().min(1).max(200),
   description: z.string().trim().max(2000).optional(),
-});
+}).strict();
 export type TaskPhaseInput = z.infer<typeof TaskPhaseInputSchema>;
 
 export const StartTaskInputSchema = z.object({
@@ -49,7 +49,7 @@ export const StartTaskInputSchema = z.object({
   links: LinksSchema.optional(),
   staleAfterHours: z.number().int().min(1).max(24 * 90).default(DEFAULT_STALE_AFTER_HOURS),
   by: z.string().trim().min(1).max(120).optional(),
-});
+}).strict();
 export type StartTaskInput = z.infer<typeof StartTaskInputSchema>;
 
 export const TaskPhasePatchSchema = z
